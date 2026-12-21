@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Окарина: тренажёр на 6 отверстий</title>
+<style>
+:root{color-scheme:light dark;--bg:#e8efec;--fg:#172b27;--clay:#2f6f73;--ok:#2e8b45;--card:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#10201e;--fg:#e4f0ec;--clay:#6fb7b4;--card:#1a302d}}
+body{margin:0 auto;max-width:440px;padding:12px;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif;text-align:center}
+h1{font:600 1.3rem Georgia,serif;margin:4px}
+#card{background:var(--card);border-radius:24px;padding:8px;border:4px solid transparent}
+#card.ok{border-color:var(--ok)}
+#name{font:700 3rem Georgia,serif}
+svg{display:block;margin:auto;max-width:100%}
+button,select{font:inherit;padding:9px 14px;margin:4px;border:1px solid var(--clay);border-radius:10px;background:var(--card);color:var(--fg)}
+button.on{background:var(--clay);color:var(--card)}
+#msg{min-height:3em}
+label{display:inline-block;margin:6px}
+</style></head><body>
+<h1>Тренажёр окарины</h1>
+<select id="mode" aria-label="Режим">
+<option value="rnd">Случайные ноты</option><option value="up">Гамма по порядку</option>
+<option value="joy">Ода к радости</option><option value="star">Twinkle Twinkle</option></select>
+<div id="card"><div id="name"></div><svg id="staff" width="200" height="120" viewBox="0 0 200 120"></svg>
+<svg id="oc" width="220" height="230" viewBox="0 0 220 230"></svg></div>
+<div id="msg" aria-live="polite">Включите микрофон или листайте кнопкой «Дальше».</div>
+<button id="mic">Включить микрофон</button><button id="play">Послушать</button><button id="next">Дальше</button><br>
+<label><input type="checkbox" id="sharp" checked> Фа♯ и си♭</label>
+<label><input type="checkbox" id="hide"> Скрыть пальцы</label>
+<script>
+// пальцы: перед слева вверху, справа вверху, слева внизу, справа внизу, левый и правый большой; 1 = закрыто
+const N=[['До','111111',0,0],['Ре','101111',2,1],['Ми','111011',4,2],['Фа','101011',5,3],['Фа♯','011111',6,3],['Соль','001111',7,4],['Ля','001011',9,5],['Си♭','000111',10,6],['Си','010011',11,6],['До²','000011',12,7],['Ре²','000010',14,8],['Ми²','000000',16,9]];
+const SONG={joy:'Ми Ми Фа Соль Соль Фа Ми Ре До До Ре Ми Ми Ре Ре',star:'До До Соль Соль Ля Ля Соль Фа Фа Ми Ми Ре Ре До'};
+const $=id=>document.getElementById(id);
+let cur=0,pos=-1,shown=0,hold=0,lock=false,mute=0,ac,an,weight=N.map(()=>1);
+try{const s=JSON.parse(localStorage.ocarina);$('sharp').checked=s.sharp;$('hide').checked=s.hide;if(s.w)weight=s.w}catch(e){}
+function save(){try{localStorage.ocarina=JSON.stringify({sharp:$('sharp').checked,hide:$('hide').checked,w:weight})}catch(e){}}
+const pool=()=>N.map((_,i)=>i).filter(i=>$('sharp').checked||!/[♯♭]/.test(N[i][0]));
+function next(){
+ const m=$('mode').value,p=pool();
+ if(SONG[m]){const s=SONG[m].split(' ');pos=(pos+1)%s.length;cur=N.findIndex(n=>n[0]===s[pos])}
+ else if(m==='up'){pos=(pos+1)%p.length;cur=p[pos]}
+ else{const c=p.filter(i=>i!==cur);let r=Math.random()*c.reduce((a,i)=>a+weight[i],0);cur=c.find(i=>(r-=weight[i])<=0)??c[0]}
+ shown=performance.now();hold=0;draw();
+}
+function draw(){
+ const [name,f,,step]=N[cur];$('name').textContent=name;
+ const y=100-step*7;let s='';
+ for(let l=0;l<5;l++)s+=`<path d="M20 ${86-l*14}H180" stroke="currentColor"/>`;
+ if(step===0)s+='<path d="M92 100h28" stroke="currentColor"/>';
+ s+=`<ellipse cx="106" cy="${y}" rx="9" ry="6.5" fill="currentColor"/><path d="M115 ${y}v-40" stroke="currentColor" stroke-width="2"/>`;
+ const acc=name.includes('♯')?'♯':name.includes('♭')?'♭':'';
+ s+=`<text x="76" y="${y+7}" font-size="26" fill="currentColor">${acc}</text>`;
+ $('staff').innerHTML=s;
+ let o='<path d="M110 5C170 25 205 70 190 115C180 150 135 155 132 180L130 225H90L88 180C85 155 40 150 30 115C15 70 50 25 110 5Z" fill="none" stroke="var(--clay)" stroke-width="4"/>';
+ [[82,62,13],[138,62,13],[75,112,18],[145,112,18],[32,182,14],[188,182,14]].forEach(([x,y,r],i)=>o+=`<circle cx="${x}" cy="${y}" r="${r}" fill="${f[i]==='1'?'currentColor':'none'}" stroke="currentColor" stroke-width="3"/>`);
+ o+='<g font-size="12" fill="currentColor" text-anchor="middle"><text x="32" y="214">сзади</text><text x="188" y="214">сзади</text></g>';
+ $('oc').innerHTML=o;$('oc').style.visibility=$('hide').checked?'hidden':'visible';
+}
+const ctx=()=>{ac=ac||new AudioContext();ac.resume();return ac};
+$('play').onclick=()=>{const a=ctx(),o=a.createOscillator(),g=a.createGain(),t=a.currentTime;o.frequency.value=523.25*2**(N[cur][2]/12);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.2,t+.05);g.gain.linearRampToValueAtTime(0,t+1);o.connect(g).connect(a.destination);o.start();o.stop(t+1);mute=performance.now()+1300};
+function pitch(b,rate){
+ let e=0;for(const v of b)e+=v*v;if(Math.sqrt(e/b.length)<.01)return 0;
+ const min=Math.floor(rate/2000),max=Math.ceil(rate/350),c=[];
+ for(let l=min;l<=max;l++){let s=0,a=0,z=0;for(let i=0;i<1024;i++){s+=b[i]*b[i+l];a+=b[i]*b[i];z+=b[i+l]*b[i+l]}c[l]=s/Math.sqrt(a*z||1)}
+ let top=0;for(let l=min+1;l<max;l++)if(c[l]>top)top=c[l];
+ if(top<.8)return 0;
+ for(let l=min+1;l<max;l++)if(c[l]>.93*top&&c[l]>=c[l-1]&&c[l]>=c[l+1]){const d=(c[l-1]-c[l+1])/2/(c[l-1]-2*c[l]+c[l+1]||1);return rate/(l+d)}
+ return 0;
+}
+let buf;
+function listen(){
+ requestAnimationFrame(listen);
+ const now=performance.now();if(now<mute||now-shown<400)return;
+ an.getFloatTimeDomainData(buf);const f=pitch(buf,ac.sampleRate);
+ $('card').classList.remove('ok');
+ if(!f){lock=false;hold=0;$('msg').textContent='Слушаю…';return}
+ let d=1200*Math.log2(f/523.25)-N[cur][2]*100;d-=1200*Math.round(d/1200);
+ if(Math.abs(d)>50)lock=false;
+ if(lock){$('msg').textContent='Прервите звук и сыграйте ещё раз';return}
+ if(Math.abs(d)<=50){
+  $('card').classList.add('ok');$('msg').textContent='Верно, держите';hold=hold||now;
+  if(now-hold>350){const sec=(now-shown)/1000;weight[cur]=Math.min(6,Math.max(1,weight[cur]*(sec>4?1.6:.7)));save();lock=true;next()}
+ }else{hold=0;$('msg').textContent=Math.abs(d)<150?(d>0?'Чуть высоко: дуйте слабее':'Чуть низко: дуйте сильнее'):(d>0?'Сейчас звучит выше нужной ноты':'Сейчас звучит ниже нужной ноты')}
+}
+$('mic').onclick=async()=>{
+ if(an)return;
+ try{const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+  const a=ctx();an=a.createAnalyser();an.fftSize=2048;buf=new Float32Array(2048);a.createMediaStreamSource(st).connect(an);
+  $('mic').classList.add('on');$('mic').textContent='Микрофон включён';listen();
+ }catch(e){$('msg').textContent='Нет доступа к микрофону. Разрешите его в настройках сайта (нужен https).'}
+};
+$('next').onclick=next;
+$('mode').onchange=$('sharp').onchange=()=>{pos=-1;save();next()};
+$('hide').onchange=()=>{save();draw()};
+next();
+</script></body></html>
