@@ -16,15 +16,21 @@ button.on{background:var(--clay);color:var(--card)}
 label{display:inline-block;margin:6px}
 </style></head><body>
 <h1>Тренажёр окарины</h1>
+<div><button id="t1" class="on">Окарина</button><button id="t2">Ноты и ритм</button></div>
+<div id="ocTab">
 <select id="mode" aria-label="Режим">
 <option value="rnd">Случайные ноты</option><option value="up">Гамма по порядку</option>
 <option value="joy">Ода к радости</option><option value="star">Twinkle Twinkle</option></select>
 <div id="card"><div id="name"></div><svg id="staff" width="200" height="120" viewBox="0 0 200 120"></svg>
 <svg id="oc" width="220" height="230" viewBox="0 0 220 230"></svg></div>
 <div id="msg" aria-live="polite">Включите микрофон или листайте кнопкой «Дальше».</div>
+<div id="heard">Слышу: —</div>
 <button id="mic">Включить микрофон</button><button id="play">Послушать</button><button id="next">Дальше</button><br>
+<button id="cal">Настроить эту ноту</button><button id="reset">Сбросить настройку</button><br>
 <label><input type="checkbox" id="sharp" checked> Фа♯ и си♭</label>
 <label><input type="checkbox" id="hide"> Скрыть пальцы</label>
+<label><input type="checkbox" id="hideName"> Скрыть название</label><br><button id="peek">Подсмотреть</button>
+</div><div id="course" hidden></div>
 <script>
 // пальцы: перед слева вверху, справа вверху, слева внизу, справа внизу, левый и правый большой; 1 = закрыто
 const N=[['До','111111',0,0],['Ре','101111',2,1],['Ми','111011',4,2],['Фа','101011',5,3],['Фа♯','011111',6,3],['Соль','001111',7,4],['Ля','001011',9,5],['Си♭','000111',10,6],['Си','010011',11,6],['До²','000011',12,7],['Ре²','000010',14,8],['Ми²','000000',16,9]];
@@ -39,8 +45,10 @@ function next(){
  if(SONG[m]){const s=SONG[m].split(' ');pos=(pos+1)%s.length;cur=N.findIndex(n=>n[0]===s[pos])}
  else if(m==='up'){pos=(pos+1)%p.length;cur=p[pos]}
  else{const c=p.filter(i=>i!==cur);let r=Math.random()*c.reduce((a,i)=>a+weight[i],0);cur=c.find(i=>(r-=weight[i])<=0)??c[0]}
- shown=performance.now();hold=0;draw();
+ shown=performance.now();hold=0;hist=[];calib=null;draw();
 }
+let peekT;
+function reveal(all){clearTimeout(peekT);$('oc').style.display=!all&&$('hide').checked?'none':'block';$('name').style.visibility=!all&&$('hideName').checked?'hidden':'visible'}
 function draw(){
  const [name,f,,step]=N[cur];$('name').textContent=name;
  const y=100-step*7;let s='';
@@ -53,33 +61,46 @@ function draw(){
  let o='<path d="M110 5C170 25 205 70 190 115C180 150 135 155 132 180L130 225H90L88 180C85 155 40 150 30 115C15 70 50 25 110 5Z" fill="none" stroke="var(--clay)" stroke-width="4"/>';
  [[82,62,13],[138,62,13],[75,112,18],[145,112,18],[32,182,14],[188,182,14]].forEach(([x,y,r],i)=>o+=`<circle cx="${x}" cy="${y}" r="${r}" fill="${f[i]==='1'?'currentColor':'none'}" stroke="currentColor" stroke-width="3"/>`);
  o+='<g font-size="12" fill="currentColor" text-anchor="middle"><text x="32" y="214">сзади</text><text x="188" y="214">сзади</text></g>';
- $('oc').innerHTML=o;$('oc').style.visibility=$('hide').checked?'hidden':'visible';
+ $('oc').innerHTML=o;reveal(false);
 }
 const ctx=()=>{ac=ac||new AudioContext();ac.resume();return ac};
 $('play').onclick=()=>{const a=ctx(),o=a.createOscillator(),g=a.createGain(),t=a.currentTime;o.frequency.value=523.25*2**(N[cur][2]/12);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.2,t+.05);g.gain.linearRampToValueAtTime(0,t+1);o.connect(g).connect(a.destination);o.start();o.stop(t+1);mute=performance.now()+1300};
 function pitch(b,rate){
- let e=0;for(const v of b)e+=v*v;if(Math.sqrt(e/b.length)<.01)return 0;
- const min=Math.floor(rate/2000),max=Math.ceil(rate/350),c=[];
+ let e=0;for(const v of b)e+=v*v;if(Math.sqrt(e/b.length)<.004)return 0;
+ const min=Math.floor(rate/3000),max=Math.ceil(rate/350),c=[];
  for(let l=min;l<=max;l++){let s=0,a=0,z=0;for(let i=0;i<1024;i++){s+=b[i]*b[i+l];a+=b[i]*b[i];z+=b[i+l]*b[i+l]}c[l]=s/Math.sqrt(a*z||1)}
  let top=0;for(let l=min+1;l<max;l++)if(c[l]>top)top=c[l];
- if(top<.8)return 0;
+ if(top<.55)return 0;
  for(let l=min+1;l<max;l++)if(c[l]>.93*top&&c[l]>=c[l-1]&&c[l]>=c[l+1]){const d=(c[l-1]-c[l+1])/2/(c[l-1]-2*c[l]+c[l+1]||1);return rate/(l+d)}
  return 0;
 }
-let buf;
+let buf,hist=[],seen=0,off={},calib=null;
+try{off=JSON.parse(localStorage.ocarinaOff)}catch(e){}
+const keep=()=>{try{localStorage.ocarinaOff=JSON.stringify(off)}catch(e){}};
 function listen(){
  requestAnimationFrame(listen);
- const now=performance.now();if(now<mute||now-shown<400)return;
+ const now=performance.now();if($('ocTab').hidden||now<mute||now-shown<400)return;
  an.getFloatTimeDomainData(buf);const f=pitch(buf,ac.sampleRate);
  $('card').classList.remove('ok');
- if(!f){lock=false;hold=0;$('msg').textContent='Слушаю…';return}
+ if(!f){if(now-seen>150){lock=false;hold=0;hist=[];if(!calib)$('msg').textContent='Слушаю…'}return}
+ seen=now;
+ const midi=Math.round(12*Math.log2(f/523.25));
+ $('heard').textContent=`Слышу: ${['До','До♯','Ре','Ре♯','Ми','Фа','Фа♯','Соль','Соль♯','Ля','Си♭','Си'][((midi%12)+12)%12]}, ${Math.round(f)} Гц`;
  let d=1200*Math.log2(f/523.25)-N[cur][2]*100;d-=1200*Math.round(d/1200);
- if(Math.abs(d)>50)lock=false;
+ if(calib){calib.v.push(d);$('msg').textContent='Держите ровно…';
+  if(calib.v.length>=90){const m=calib.v.sort((a,b)=>a-b)[45];
+   if(Math.abs(m)<=150){off[cur]=m;keep();$('msg').textContent=`Запомнил: ${N[cur][0]} у вас ${m>0?'+':''}${Math.round(m)} центов`}
+   else $('msg').textContent='Слишком далеко от нужной ноты. Проверьте пальцы.';
+   calib=null;lock=true}
+  return}
+ hist.push(d-(off[cur]||0));if(hist.length>7)hist.shift();
+ d=[...hist].sort((a,b)=>a-b)[hist.length>>1];
+ if(Math.abs(d)>60)lock=false;
  if(lock){$('msg').textContent='Прервите звук и сыграйте ещё раз';return}
- if(Math.abs(d)<=50){
+ if(Math.abs(d)<=60){
   $('card').classList.add('ok');$('msg').textContent='Верно, держите';hold=hold||now;
   if(now-hold>350){const sec=(now-shown)/1000;weight[cur]=Math.min(6,Math.max(1,weight[cur]*(sec>4?1.6:.7)));save();lock=true;next()}
- }else{hold=0;$('msg').textContent=Math.abs(d)<150?(d>0?'Чуть высоко: дуйте слабее':'Чуть низко: дуйте сильнее'):(d>0?'Сейчас звучит выше нужной ноты':'Сейчас звучит ниже нужной ноты')}
+ }else{hold=0;$('msg').textContent=Math.abs(d)<150?(d>0?`Чуть высоко (+${Math.round(d)}): дуйте слабее`:`Чуть низко (${Math.round(d)}): дуйте сильнее`):(d>0?'Сейчас звучит выше нужной ноты':'Сейчас звучит ниже нужной ноты')}
 }
 $('mic').onclick=async()=>{
  if(an)return;
@@ -89,7 +110,88 @@ $('mic').onclick=async()=>{
  }catch(e){$('msg').textContent='Нет доступа к микрофону. Разрешите его в настройках сайта (нужен https).'}
 };
 $('next').onclick=next;
+$('cal').onclick=()=>{if(!an){$('msg').textContent='Сначала включите микрофон.';return}calib={v:[]};$('msg').textContent='Сыграйте эту ноту и держите пару секунд.'};
+$('reset').onclick=()=>{off={};keep();$('msg').textContent='Настройка сброшена.'};
 $('mode').onchange=$('sharp').onchange=()=>{pos=-1;save();next()};
-$('hide').onchange=()=>{save();draw()};
+try{$('hideName').checked=localStorage.ocarinaName==='1'}catch(e){}
+$('hide').onchange=$('hideName').onchange=()=>{save();try{localStorage.ocarinaName=$('hideName').checked?'1':'0'}catch(e){}draw()};
+$('peek').onclick=()=>{reveal(true);peekT=setTimeout(()=>reveal(false),2500)};
 next();
+</script><script>
+(()=>{
+const NAMES=['Целая','Половинная','Четвертная','Восьмая','Шестнадцатая'],BEATS=['4','2','1','½','¼'];
+// знак: n0..n4 ноты, r0..r4 паузы
+function sym(k){const t=k[0],i=+k[1];let o='';
+ if(t==='n'){o=`<ellipse cx="30" cy="62" rx="11" ry="8" fill="${i<2?'none':'currentColor'}" stroke="currentColor" stroke-width="3"/>`;
+  if(i)o+='<path d="M41 62V12" stroke="currentColor" stroke-width="3"/>';
+  for(let f=0;f<i-2;f++)o+=`<path d="M41 ${12+f*13}q18 9 12 27" fill="none" stroke="currentColor" stroke-width="4"/>`}
+ else if(i<2)o=`<path d="M10 45h44" stroke="currentColor" stroke-width="3"/><rect x="20" y="${i?34:45}" width="24" height="11" fill="currentColor"/>`;
+ else if(i===2)o='<path d="M26 14L40 32Q28 44 42 56Q22 52 34 72" fill="none" stroke="currentColor" stroke-width="5"/>';
+ else for(let f=0;f<i-2;f++){const y=30+f*17,x=26-f*5;o+=`<circle cx="${x}" cy="${y}" r="5" fill="currentColor"/><path d="M${x} ${y+3}q10 6 ${20} -5" fill="none" stroke="currentColor" stroke-width="3"/>`}
+ if(t==='r'&&i>2)o+=`<path d="M46 28L${i>3?22:28} 76" stroke="currentColor" stroke-width="3"/>`;
+ return `<svg width="64" height="84" viewBox="0 0 64 84" style="display:inline-block;vertical-align:middle">${o}</svg>`}
+const label=k=>NAMES[+k[1]]+(k[0]==='n'?' нота':' пауза');
+const n=['n0','n1','n2','n3','n4'],p=['r0','r1','r2','r3','r4'];
+const STEPS=[
+ ['Целая, половинная, четвертная',n.slice(0,3),'name'],
+ ['Восьмая и шестнадцатая',n.slice(3),'name'],
+ ['Все ноты вперемешку',n,'name'],
+ ['Паузы: целая, половинная, четвертная',p.slice(0,3),'name'],
+ ['Паузы: восьмая и шестнадцатая',p.slice(3),'name'],
+ ['Ноты и паузы вперемешку',[...n,...p],'name'],
+ ['Сколько долей длится',[...n,...p],'beat'],
+ ['Найди знак по названию',[...n,...p],'find'],
+ ['Собери такт 4/4',n,'bar'],
+ ['Ритм: нажимай в такт',['n1','n2','n3','r2'],'tap'],
+ ['Экзамен',[...n,...p],'mix']];
+const box=document.getElementById('course'),q=id=>box.querySelector(id);
+let done=0,step,score,total,last,timers=[];
+try{done=+localStorage.noteStep||0}catch(e){}
+const rnd=a=>a[Math.random()*a.length|0],mix=a=>a.map(v=>[Math.random(),v]).sort((x,y)=>x[0]-y[0]).map(v=>v[1]);
+const stop=()=>{timers.forEach(clearTimeout);timers=[]},later=(f,ms)=>timers.push(setTimeout(f,ms));
+function menu(){stop();box.innerHTML='<p>Пройди шаг, чтобы открыть следующий.</p>'+STEPS.map((s,i)=>`<button style="width:100%" data-i="${i}" ${i>done?'disabled style="opacity:.4"':''}>${i<done?'✓ ':''}${i+1}. ${s[0]}</button>`).join('');
+ box.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>intro(+b.dataset.i))}
+function frame(html){box.innerHTML=`<button id="back">← Все шаги</button><h1>${step+1}. ${STEPS[step][0]}</h1>`+html;q('#back').onclick=menu}
+function intro(i){stop();step=i;const[,set,type]=STEPS[i];
+ const tip={bar:'В такте 4/4 ровно 4 доли. Нажимай на ноты, пока не наберёшь ровно 4.',tap:'Четыре щелчка счёта, потом жми большую кнопку (или пробел) в начале каждой ноты. На паузе не жми. Восьмые идут парой: два нажатия на долю.'}[type]||'Посмотри и запомни.';
+ frame(`<p>${tip}</p>`+set.map(k=>`<div>${sym(k)} <b>${label(k)}</b>, долей: ${BEATS[+k[1]]}</div>`).join('')+'<button id="go">Начать</button>');
+ q('#go').onclick=()=>{score=0;total=0;last=null;ask()}}
+const need=t=>t==='bar'?5:t==='tap'?3:10;
+function finish(ok){const type=STEPS[step][2],len=need(type),pass=score>=(len===10?9:len-1);
+ if(total<len)return false;
+ if(pass&&step>=done){done=step+1;try{localStorage.noteStep=done}catch(e){}}
+ frame(`<p>Верно ${score} из ${len}. ${pass?'Шаг пройден.':'Пока мало, повтори.'}</p><button id="re">${pass?'К списку шагов':'Ещё раз'}</button>`);
+ q('#re').onclick=pass?menu:()=>intro(step);return true}
+function answer(ok,right){total++;if(ok)score++;box.querySelectorAll('.a').forEach(b=>b.disabled=true);
+ q('#res').textContent=ok?'Верно':'Мимо. '+right;later(()=>finish()||ask(),ok?700:2200)}
+function ask(){stop();const[,set,t]=STEPS[step];const type=t==='mix'?rnd(['name','beat','find']):t;
+ if(type==='bar')return bar();if(type==='tap')return tap();
+ let k=rnd(set.length<3?set:set.filter(x=>x!==last));last=k;
+ const head=`<p>${total+1} из 10</p>`,same=set.length<4?n.map(x=>k[0]+x[1]).filter(x=>set.includes(x)):set.filter(x=>x[0]===k[0]);
+ let top,opts,right;
+ if(type==='beat'){top=sym(k)+'<p>Сколько долей?</p>';right=BEATS[+k[1]];opts=BEATS.map(b=>[b,b])}
+ else if(type==='find'){top=`<h1>${label(k)}</h1>`;right=k;opts=mix([k,...mix(set.filter(x=>x!==k)).slice(0,3)]).map(x=>[x,sym(x)])}
+ else{top=sym(k);right=k;opts=same.map(x=>[x,label(x)])}
+ frame(head+top+'<div>'+opts.map(o=>`<button class="a" data-v="${o[0]}">${o[1]}</button>`).join('')+'</div><p id="res"></p>');
+ box.querySelectorAll('.a').forEach(b=>b.onclick=()=>answer(b.dataset.v===right,'Правильно: '+(type==='beat'?right:label(k))))}
+function bar(){let sum=0,got='';const V=[16,8,4,2,1];
+ frame(`<p>${total+1} из 5</p><p>Заполни такт. Обязательно используй: ${sym('n'+(total%5))}</p><div id="got"></div><p id="sum">0 из 4 долей</p>`+n.map((k,i)=>`<button class="a" data-i="${i}">${sym(k)}</button>`).join('')+'<p id="res"></p>');
+ const must=total%5;let used=false;
+ box.querySelectorAll('.a').forEach(b=>b.onclick=()=>{const i=+b.dataset.i;sum+=V[i];used=used||i===must;got+=sym('n'+i);q('#got').innerHTML=got;q('#sum').textContent=sum/4+' из 4 долей';
+  if(sum>=16)answer(sum===16&&used,sum>16?'Долей получилось больше четырёх.':'Не использована нужная нота.')})}
+function tap(){const cells=[['n2',1,[0]],['r2',1,[]],['n3',1,[0,.5]],['n1',2,[0]]];let beats=0,seq=[],on=[];
+ while(beats<4){const c=rnd(cells.filter(c=>c[1]<=4-beats));c[2].forEach(x=>on.push(beats+x));seq.push(c);beats+=c[1]}
+ if(!on.length)return tap();
+ frame(`<p>Раунд ${total+1} из 3</p><div>${seq.map(c=>sym(c[0])+(c[0]==='n3'?sym('n3'):'')).join(' ')}</div><p id="res">Нажми «Старт»</p><button id="start">Старт</button><br><button id="hit" style="width:100%;height:100px">Жми здесь</button>`);
+ const B=850;let t0=0,hits=[],ac;
+ q('#start').onclick=()=>{q('#start').disabled=true;ac=ac||new AudioContext();
+  for(let i=0;i<8;i++){const o=ac.createOscillator(),g=ac.createGain(),at=ac.currentTime+.1+i*B/1000;o.frequency.value=i%4?800:1200;g.gain.value=i<4?.25:.08;o.connect(g).connect(ac.destination);o.start(at);o.stop(at+.05);
+   later(()=>q('#res').textContent=i<4?'Счёт: '+(i+1):'Играй: '+(i-3),100+i*B)}
+  t0=performance.now()+100+4*B;
+  later(()=>{const ok=hits.length===on.length&&on.every((b,i)=>Math.abs(hits[i]-b*B)<200);answer(ok,hits.length!==on.length?`Нажатий ${hits.length}, нужно ${on.length}.`:'Неровно по времени.')},100+8*B+200)};
+ const hit=()=>{if(t0&&performance.now()>t0-250)hits.push(performance.now()-t0)};
+ q('#hit').onpointerdown=hit;window.onkeydown=e=>{if(e.code==='Space'&&!box.hidden&&!e.repeat){e.preventDefault();hit()}}}
+const tabs=c=>{stop();box.hidden=!c;document.getElementById('ocTab').hidden=c;document.getElementById('t1').className=c?'':'on';document.getElementById('t2').className=c?'on':'';if(c)menu()};
+document.getElementById('t1').onclick=()=>tabs(false);document.getElementById('t2').onclick=()=>tabs(true);
+})();
 </script></body></html>
