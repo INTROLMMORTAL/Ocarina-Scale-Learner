@@ -16,7 +16,7 @@ button.on{background:var(--clay);color:var(--card)}
 label{display:inline-block;margin:6px}
 </style></head><body>
 <h1>Тренажёр окарины</h1>
-<div><button id="t1" class="on">Окарина</button><button id="t2">Ноты и ритм</button></div>
+<div><button id="t1" class="on">Окарина</button><button id="t2">Ноты и ритм</button><button id="t3">Практика</button><button id="t4">Песни</button></div>
 <div id="ocTab">
 <select id="mode" aria-label="Режим">
 <option value="rnd">Случайные ноты</option><option value="up">Гамма по порядку</option>
@@ -64,7 +64,19 @@ function draw(){
  $('oc').innerHTML=o;reveal(false);
 }
 const ctx=()=>{ac=ac||new AudioContext();ac.resume();return ac};
-$('play').onclick=()=>{const a=ctx(),o=a.createOscillator(),g=a.createGain(),t=a.currentTime;o.frequency.value=523.25*2**(N[cur][2]/12);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(.2,t+.05);g.gain.linearRampToValueAtTime(0,t+1);o.connect(g).connect(a.destination);o.start();o.stop(t+1);mute=performance.now()+1300};
+$('play').onclick=()=>{hush();const a=ctx();ocaNote(523.25*2**(N[cur][2]/12),a.currentTime+.03,1.2);mute=performance.now()+1500};
+let bus;
+function hush(){if(!bus)return;const b=bus;bus=null;b.gain.setTargetAtTime(0,ac.currentTime,.012);setTimeout(()=>b.disconnect(),100)}
+function out(){const a=ctx();if(!bus){bus=a.createGain();bus.connect(a.destination)}return bus}
+// мягкий «глиняный» тон: немного обертонов, лёгкое вибрато и дыхание
+function ocaNote(freq,at,len,vol=1){const dest=out(),g=ac.createGain(),o=ac.createOscillator(),v=ac.createOscillator(),vg=ac.createGain(),end=at+len;
+ o.setPeriodicWave(ac.createPeriodicWave(new Float32Array(4),new Float32Array([0,1,.05,.025])));o.frequency.value=freq;
+ v.frequency.value=5;vg.gain.setValueAtTime(0,at);vg.gain.linearRampToValueAtTime(freq*.004,at+Math.min(.6,len));v.connect(vg).connect(o.frequency);
+ const att=Math.min(.07,len/4),rel=Math.min(.14,len/3);
+ g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(.22*vol,at+att);g.gain.setValueAtTime(.2*vol,end-rel);g.gain.linearRampToValueAtTime(0,end);
+ const nb=ac.createBuffer(1,Math.ceil(ac.sampleRate*len),ac.sampleRate),data=nb.getChannelData(0);for(let j=0;j<data.length;j++)data[j]=Math.random()*2-1;
+ const n=ac.createBufferSource(),bp=ac.createBiquadFilter(),ng=ac.createGain();n.buffer=nb;bp.type='bandpass';bp.frequency.value=freq*2;bp.Q.value=2;ng.gain.value=.08;
+ n.connect(bp).connect(ng).connect(g);o.connect(g).connect(dest);o.start(at);v.start(at);n.start(at);o.stop(end);v.stop(end)}
 function pitch(b,rate){
  let e=0;for(const v of b)e+=v*v;if(Math.sqrt(e/b.length)<.004)return 0;
  const min=Math.floor(rate/3000),max=Math.ceil(rate/350),c=[];
@@ -131,6 +143,12 @@ function sym(k){const t=k[0],i=+k[1];let o='';
  if(t==='r'&&i>2)o+=`<path d="M46 28L${i>3?22:28} 76" stroke="currentColor" stroke-width="3"/>`;
  return `<svg width="64" height="84" viewBox="0 0 64 84" style="display:inline-block;vertical-align:middle">${o}</svg>`}
 const label=k=>NAMES[+k[1]]+(k[0]==='n'?' нота':' пауза');
+const ROM=['I','II','III','IV','V','VI','VII','VIII','IX','X','XI'],SEC=['4 секунды','2 секунды','1 секунду','полсекунды','четверть секунды'];
+// щелчок на каждую долю знака; у паузы ещё один в конце, чтобы было слышно, где она кончилась
+function hear(k){hush();const a=ctx(),t=a.currentTime+.05,d=4/2**+k[1];
+ const click=at=>{const o=a.createOscillator(),g=a.createGain();o.frequency.value=1200;g.gain.setValueAtTime(.08,at);g.gain.exponentialRampToValueAtTime(.001,at+.05);o.connect(g).connect(out());o.start(at);o.stop(at+.05)};
+ for(let c=0;c<d;c++)click(t+c);
+ if(k[0]==='n')ocaNote(523.25,t,d);else click(t+d)}
 const n=['n0','n1','n2','n3','n4'],p=['r0','r1','r2','r3','r4'];
 const STEPS=[
  ['Целая, половинная, четвертная',n.slice(0,3),'name'],
@@ -142,19 +160,20 @@ const STEPS=[
  ['Сколько долей длится',[...n,...p],'beat'],
  ['Найди знак по названию',[...n,...p],'find'],
  ['Собери такт 4/4',n,'bar'],
- ['Ритм: нажимай в такт',['n1','n2','n3','r2'],'tap'],
+ ['Ритм: держи в такт',['n1','n2','n3','r2'],'tap'],
  ['Экзамен',[...n,...p],'mix']];
 const box=document.getElementById('course'),q=id=>box.querySelector(id);
 let done=0,step,score,total,last,timers=[];
 try{done=+localStorage.noteStep||0}catch(e){}
 const rnd=a=>a[Math.random()*a.length|0],mix=a=>a.map(v=>[Math.random(),v]).sort((x,y)=>x[0]-y[0]).map(v=>v[1]);
-const stop=()=>{timers.forEach(clearTimeout);timers=[]},later=(f,ms)=>timers.push(setTimeout(f,ms));
-function menu(){stop();box.innerHTML='<p>Пройди шаг, чтобы открыть следующий.</p>'+STEPS.map((s,i)=>`<button style="width:100%" data-i="${i}" ${i>done?'disabled style="opacity:.4"':''}>${i<done?'✓ ':''}${i+1}. ${s[0]}</button>`).join('');
+const stop=()=>{hush();timers.forEach(clearTimeout);timers=[]},later=(f,ms)=>timers.push(setTimeout(f,ms));
+function menu(){stop();box.innerHTML='<p>Пройди шаг, чтобы открыть следующий.</p>'+STEPS.map((s,i)=>`<button data-i="${i}" ${i>done?'disabled':''} style="display:flex;width:100%;text-align:left;opacity:${i>done?.4:1}"><b style="width:3em;flex:none;font-family:Georgia,serif">${ROM[i]}</b><span style="flex:1">${s[0]}</span><span style="width:1em">${i<done?'✓':''}</span></button>`).join('');
  box.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>intro(+b.dataset.i))}
-function frame(html){box.innerHTML=`<button id="back">← Все шаги</button><h1>${step+1}. ${STEPS[step][0]}</h1>`+html;q('#back').onclick=menu}
+function frame(html){box.innerHTML=`<button id="back">← Все шаги</button><h1>${ROM[step]}. ${STEPS[step][0]}</h1>`+html;q('#back').onclick=menu}
 function intro(i){stop();step=i;const[,set,type]=STEPS[i];
- const tip={bar:'В такте 4/4 ровно 4 доли. Нажимай на ноты, пока не наберёшь ровно 4.',tap:'Четыре щелчка счёта, потом жми большую кнопку (или пробел) в начале каждой ноты. На паузе не жми. Восьмые идут парой: два нажатия на долю.'}[type]||'Посмотри и запомни.';
- frame(`<p>${tip}</p>`+set.map(k=>`<div>${sym(k)} <b>${label(k)}</b>, долей: ${BEATS[+k[1]]}</div>`).join('')+'<button id="go">Начать</button>');
+ const tip={bar:'В такте 4/4 ровно 4 доли. Нажимай на ноты, пока не наберёшь ровно 4.',tap:'Полоска — это нота: чем длиннее, тем дольше держать. Держи большую кнопку (или пробел), пока черта идёт по полоске. На паузе отпусти. Зелёная полоска — получилось, красная — мимо.'}[type]||'Посмотри и запомни.';
+ frame(`<p>${tip}</p><p>Доля — это один ровный счёт, как тиканье часов. Здесь 1 доля = 1 секунда (в песнях темп бывает быстрее или медленнее). Нажми «Послушать»: каждый щелчок отмечает долю, нота тянется, а на паузе молчим.</p>`+set.map(k=>`<div style="display:flex;align-items:center;text-align:left;gap:8px">${sym(k)}<span style="flex:1"><b>${label(k)}</b><br>${k[0]==='n'?'тянуть':'молчать'} ${SEC[+k[1]]} (долей: ${BEATS[+k[1]]})</span><button data-h="${k}">Послушать</button></div>`).join('')+'<button id="go">Начать</button>');
+ box.querySelectorAll('[data-h]').forEach(b=>b.onclick=()=>hear(b.dataset.h));
  q('#go').onclick=()=>{score=0;total=0;last=null;ask()}}
 const need=t=>t==='bar'?5:t==='tap'?3:10;
 function finish(ok){const type=STEPS[step][2],len=need(type),pass=score>=(len===10?9:len-1);
@@ -179,19 +198,256 @@ function bar(){let sum=0,got='';const V=[16,8,4,2,1];
  const must=total%5;let used=false;
  box.querySelectorAll('.a').forEach(b=>b.onclick=()=>{const i=+b.dataset.i;sum+=V[i];used=used||i===must;got+=sym('n'+i);q('#got').innerHTML=got;q('#sum').textContent=sum/4+' из 4 долей';
   if(sum>=16)answer(sum===16&&used,sum>16?'Долей получилось больше четырёх.':'Не использована нужная нота.')})}
-function tap(){const cells=[['n2',1,[0]],['r2',1,[]],['n3',1,[0,.5]],['n1',2,[0]]];let beats=0,seq=[],on=[];
- while(beats<4){const c=rnd(cells.filter(c=>c[1]<=4-beats));c[2].forEach(x=>on.push(beats+x));seq.push(c);beats+=c[1]}
- if(!on.length)return tap();
- frame(`<p>Раунд ${total+1} из 3</p><div>${seq.map(c=>sym(c[0])+(c[0]==='n3'?sym('n3'):'')).join(' ')}</div><p id="res">Нажми «Старт»</p><button id="start">Старт</button><br><button id="hit" style="width:100%;height:100px">Жми здесь</button>`);
- const B=850;let t0=0,hits=[],ac;
- q('#start').onclick=()=>{q('#start').disabled=true;ac=ac||new AudioContext();
-  for(let i=0;i<8;i++){const o=ac.createOscillator(),g=ac.createGain(),at=ac.currentTime+.1+i*B/1000;o.frequency.value=i%4?800:1200;g.gain.value=i<4?.25:.08;o.connect(g).connect(ac.destination);o.start(at);o.stop(at+.05);
-   later(()=>q('#res').textContent=i<4?'Счёт: '+(i+1):'Играй: '+(i-3),100+i*B)}
-  t0=performance.now()+100+4*B;
-  later(()=>{const ok=hits.length===on.length&&on.every((b,i)=>Math.abs(hits[i]-b*B)<200);answer(ok,hits.length!==on.length?`Нажатий ${hits.length}, нужно ${on.length}.`:'Неровно по времени.')},100+8*B+200)};
- const hit=()=>{if(t0&&performance.now()>t0-250)hits.push(performance.now()-t0)};
- q('#hit').onpointerdown=hit;window.onkeydown=e=>{if(e.code==='Space'&&!box.hidden&&!e.repeat){e.preventDefault();hit()}}}
+function tap(){
+ const cells=[['n2',1,[[0,1]]],['r2',1,[]],['n1',2,[[0,2]]],['n3',1,[[0,.5],[.5,.5]]]];let beats=0,notes=[],bl='';
+ const block=(at,len,txt,rest)=>`<div style="position:absolute;left:${at*25}%;width:${len*25}%;top:0;bottom:0;box-sizing:border-box;border:2px solid var(--bg);border-radius:8px;background:${rest?'transparent':'var(--clay)'};color:${rest?'var(--fg)':'var(--card)'};font-size:13px;line-height:56px;overflow:hidden">${txt}</div>`;
+ while(beats<4){const c=rnd(cells.filter(c=>c[1]<=4-beats));
+  if(c[0]==='r2')bl+=block(beats,1,'пауза',true);
+  c[2].forEach(([x,l])=>{notes.push({s:beats+x,l,i:notes.length});bl+=block(beats+x,l,l<1?'коротко':'держи',false)});beats+=c[1]}
+ if(!notes.length)return tap();
+ frame(`<p>Раунд ${total+1} из 3</p><p>Держи кнопку, пока черта идёт по цветной полоске. Между полосками отпускай.</p>
+ <div id="line" style="position:relative;height:60px;margin:0 4px;border:1px solid var(--clay);border-radius:8px">${bl}<div id="cur" style="position:absolute;left:0;top:-6px;bottom:-6px;width:3px;background:var(--fg)"></div></div>
+ <p id="res">Нажми «Старт»: сначала 4 щелчка счёта</p><button id="start">Старт</button><br>
+ <button id="hit" style="width:calc(100% - 8px);height:110px;touch-action:none;user-select:none">Держи здесь (или пробел)</button>`);
+ const els=[...q('#line').children].filter(e=>e.id!=='cur'&&e.textContent!=='пауза');
+ let t0=0,down=null,presses=[],over=false;
+ const press=()=>{if(over||down!==null||!t0)return;down=(performance.now()-t0)/1000;q('#hit').style.background='var(--clay)'};
+ const release=()=>{if(down===null)return;const e=(performance.now()-t0)/1000;q('#hit').style.background='';if(e>0)presses.push([down,e]);down=null};
+ const good=n=>presses.some(([a,b])=>Math.abs(a-n.s)<.3&&Math.abs(b-n.s-n.l)<.4);
+ q('#hit').onpointerdown=e=>{q('#hit').setPointerCapture(e.pointerId);press()};q('#hit').onpointerup=q('#hit').onpointercancel=release;
+ window.onkeydown=e=>{if(e.code==='Space'&&!box.hidden&&q('#hit')){e.preventDefault();if(!e.repeat)press()}};
+ window.onkeyup=e=>{if(e.code==='Space'&&q('#hit')){e.preventDefault();release()}};
+ q('#start').onclick=()=>{q('#start').disabled=true;q('#start').blur();hush();const ac=ctx();
+  for(let i=0;i<8;i++){const o=ac.createOscillator(),g=ac.createGain(),at=ac.currentTime+.1+i;o.frequency.value=i%4?800:1200;g.gain.setValueAtTime(i<4?.2:.07,at);g.gain.exponentialRampToValueAtTime(.001,at+.06);o.connect(g).connect(out());o.start(at);o.stop(at+.06)}
+  t0=performance.now()+4100;
+  const move=()=>{const c=q('#cur');if(!c||!c.isConnected||over)return;const t=(performance.now()-t0)/1000;
+   q('#res').textContent=t<0?'Приготовься: '+Math.min(4,Math.floor(t+5)):'Играй!';c.style.left=Math.max(0,Math.min(100,t*25))+'%';
+   notes.forEach(n=>{if(t>n.s+n.l+.4)els[n.i].style.background=good(n)?'var(--ok)':'#b0483c'});
+   if(t<4.5)return requestAnimationFrame(move);
+   release();over=true;const hit=notes.filter(good).length,extra=presses.length-hit;
+   notes.forEach(n=>els[n.i].style.background=good(n)?'var(--ok)':'#b0483c');
+   answer(hit===notes.length&&extra<=0,`Получилось ${hit} из ${notes.length}${extra>0?', есть лишние нажатия':''}.`)};
+  move()}}
 const tabs=c=>{stop();box.hidden=!c;document.getElementById('ocTab').hidden=c;document.getElementById('t1').className=c?'':'on';document.getElementById('t2').className=c?'on':'';if(c)menu()};
 document.getElementById('t1').onclick=()=>tabs(false);document.getElementById('t2').onclick=()=>tabs(true);
+})();
+</script><div id="prac" hidden></div>
+<script>
+(()=>{
+// буква = нота (f = фа♯, b = си♭, c d e = верхние), число = доли
+const K='CDEfGAbBcde',ID={C:0,D:1,E:2,F:3,f:4,G:5,A:6,b:7,B:8,c:9,d:10,e:11};
+const EX=[
+['Три ноты: ступеньки','C D E D|C D E2|E D C D|E E C2'],
+['Три ноты: прыжки','C E C E|D C E2|E C D E|D D C2'],
+['Три ноты: случайные','?CDE'],
+['Булочки','E D C2|E D C2|C.5 C.5 C.5 C.5 D.5 D.5 D.5 D.5|E D C2'],
+['Пять нот: вверх и вниз','C D E F|G2 G2|G F E D|C4'],
+['Пять нот: случайные','?CDEFG'],
+['У Мэри был ягнёнок','E D C D|E E E2|D D D2|E G G2|E D C D|E E E E|D D E D|C4'],
+['При лунном свете','C C C D|E2 D2|C E D D|C4'],
+['Ода к радости','E E F G|G F E D|C C D E|E1.5 D.5 D2'],
+['Добавляем ля','E F G A|G2 E2|A G F E|D2 C2'],
+['Мерцай, звёздочка','C C G G|A A G2|F F E E|D D C2'],
+['Лондонский мост','G A G F|E F G2|D E F2|E F G2|G A G F|E F G2|D2 G2|E C3'],
+['Выше: си и до','G A B c|c2 G2|c B A G|A B c2'],
+['Ноты до верхнего до: случайные','?CDEFGABc'],
+['Гамма до мажор','C D E F|G A B c|c B A G|F E D C'],
+['Самый верх: ре и ми','A B c d|e2 c2|e d c B|c4'],
+['Все белые: случайные','?CDEFGABcde'],
+['Си-бемоль','F G A b|c2 A2|b A G F|F4'],
+['Братец Яков','F G A F|F G A F|A b c2|A b c2|c.5 d.5 c.5 b.5 A F|c.5 d.5 c.5 b.5 A F|F C F2|F C F2'],
+['Фа-диез','D E f G|A2 f2|G f E D|G4'],
+['Бубенчики','E E E2|E E E2|E G C1.5 D.5|E4|F F F1.5 F.5|F E E E.5 E.5|E D D E|D2 G2'],
+['Ритм: восьмые и половинные','C.5 C.5 D.5 D.5 E2|G.5 F.5 E.5 D.5 C2|E.5 F.5 G E.5 F.5 G|C4'],
+['Читка с листа: все ноты','?CDEfGAbBcde']];
+const box=$('prac'),q=x=>box.querySelector(x);
+let done=0,ex,seq,pos,held,errs,wrong,lock,seen,prev=0,recent,demo=[];
+try{done=+localStorage.pracDone||0}catch(e){}
+const quiet=()=>{demo.forEach(clearTimeout);demo=[];hush()};
+function menu(){quiet();seq=null;box.innerHTML='<p>Читай ноту и играй. Упражнения открываются по порядку.</p>'+EX.map((e,i)=>`<button data-i="${i}" ${i>done?'disabled':''} style="display:flex;width:100%;text-align:left;opacity:${i>done?.4:1}"><b style="width:3.2em">${i+1}</b><span style="flex:1">${e[0]}</span>${i<done?'✓':''}</button>`).join('');
+ box.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>start(+b.dataset.i))}
+function random(set){const out=[];let last=-1;for(let i=0;i<16;i++){let k;
+ // соседние ноты чаще, чтобы получалась мелодия, а не скачки
+ do k=set[Math.random()*set.length|0];while(k===last||(last>=0&&Math.abs(K.indexOf(k)-K.indexOf(last))>5&&Math.random()<.7));
+ last=k;out.push({k:ID[k],d:1})}return out}
+function start(i){quiet();ex=i;const t=EX[i][1];
+ seq=t[0]==='?'?random(t.slice(1).split('')):t.split(/[ |]+/).map(x=>({k:ID[x[0]],d:+x.slice(1)||1}));
+ pos=0;held=0;errs=0;wrong=0;lock=false;recent=[];
+ box.innerHTML=`<button id="pb">← Упражнения</button><h1>${i+1}. ${EX[i][0]}</h1><div id="sheet" style="background:var(--card);border-radius:12px"></div><progress id="pp" max="1" value="0" style="width:100%"></progress><p id="pm" aria-live="polite">${an?'Играй ноту под красной чертой.':'Включи микрофон.'}</p><button id="pmic">Микрофон</button><button id="pl">Послушать</button><button id="pa">Сначала</button>`;
+ q('#pb').onclick=menu;q('#pa').onclick=()=>start(ex);
+ q('#pmic').onclick=()=>$('mic').onclick().then(()=>q('#pm').textContent=an?'Играй ноту под красной чертой.':'Нет доступа к микрофону.');
+ q('#pl').onclick=()=>{quiet();const a=ctx();let t=.1;const keep=pos;
+  seq.forEach((n,j)=>{const len=n.d*.6;ocaNote(523.25*2**(N[n.k][2]/12),a.currentTime+t,len);demo.push(setTimeout(()=>{pos=j;sheet()},t*1000));t+=len});
+  lock=true;seen=performance.now()+t*1000;demo.push(setTimeout(()=>{pos=keep;demo=[];sheet()},t*1000+200))};
+ sheet()}
+function sheet(){const rows=[[]];let beats=0;
+ seq.forEach((n,j)=>{if(beats>=8){rows.push([]);beats=0}rows[rows.length-1].push({...n,j,at:beats});beats+=n.d});
+ q('#sheet').innerHTML=rows.map(row=>{let o='';
+  for(let l=0;l<5;l++)o+=`<path d="M4 ${70-l*12}H396" stroke="currentColor" opacity=".6"/>`;
+  o+='<text x="2" y="72" font-size="62" fill="currentColor">𝄞</text>';
+  row.forEach(n=>{const x=52+n.at*42,step=N[n.k][3],y=82-step*6,up=step<6,nm=N[n.k][0];
+   const col=n.j<pos?'var(--ok)':'currentColor';
+   if(n.j===pos)o+=`<path d="M${x-12} 6V98" stroke="#d33" stroke-width="2"/>`;
+   if(n.at&&n.at%4===0)o+=`<path d="M${x-18} 22V70" stroke="currentColor"/>`;
+   if(step===0)o+=`<path d="M${x-11} 82h22" stroke="currentColor"/>`;
+   if(/[♯♭]/.test(nm))o+=`<text x="${x-18}" y="${y+6}" font-size="18" fill="${col}">${nm.slice(-1)}</text>`;
+   o+=`<ellipse cx="${x}" cy="${y}" rx="7" ry="5" stroke="${col}" stroke-width="2" fill="${n.d>=2?'none':col}"/>`;
+   const sx=up?x+7:x-7,sy=up?y-32:y+32;
+   if(n.d<4)o+=`<path d="M${sx} ${y}V${sy}" stroke="${col}" stroke-width="2"/>`;
+   if(n.d<1)o+=`<path d="M${sx} ${sy}q12 ${up?8:-8} 6 ${up?20:-20}" fill="none" stroke="${col}" stroke-width="2"/>`;
+   if(n.d===1.5||n.d===3)o+=`<circle cx="${x+13}" cy="${y-3}" r="2.5" fill="${col}"/>`});
+  return `<svg viewBox="0 0 400 104" style="width:100%">${o}</svg>`}).join('')}
+function finish(){const ok=errs<=Math.ceil(seq.length*.2);
+ if(ok&&ex>=done){done=ex+1;try{localStorage.pracDone=done}catch(e){}}
+ q('#pm').innerHTML=`Сыграно. Ошибок: ${errs}. ${ok?'Зачёт.':'Нужно не больше '+Math.ceil(seq.length*.2)+', попробуй ещё.'} `+(ok&&ex+1<EX.length?'<button id="nx">Дальше</button>':'');
+ const nx=q('#nx');if(nx)nx.onclick=()=>start(ex+1)}
+function loop(){requestAnimationFrame(loop);const now=performance.now(),dt=Math.min((now-prev)/1000,.1);prev=now;
+ if(box.hidden||!an||!seq||pos>=seq.length||demo.length||now<seen-100&&lock)return;
+ an.getFloatTimeDomainData(buf);const f=pitch(buf,ac.sampleRate);
+ if(!f){if(now-(seen||0)>150){lock=false;held=0;wrong=0;recent=[];q('#pp').value=0}return}
+ seen=now;const n=seq[pos];let d=1200*Math.log2(f/523.25)-N[n.k][2]*100;d-=1200*Math.round(d/1200);
+ recent.push(d-(off[n.k]||0));if(recent.length>5)recent.shift();d=[...recent].sort((a,b)=>a-b)[recent.length>>1];
+ if(Math.abs(d)<=60){wrong=0;if(lock){q('#pm').textContent='Прерви звук перед следующей нотой.';return}
+  held+=dt;const need=Math.max(.2,n.d*.45);q('#pp').value=held/need;
+  if(held>=need){pos++;held=0;lock=true;recent=[];q('#pp').value=0;q('#pm').textContent='Верно';sheet();if(pos>=seq.length)finish()}}
+ else{lock=false;held=0;wrong+=dt;if(wrong>.6){if(wrong-dt<=.6)errs++;q('#pm').textContent=d>0?'Звучит выше, чем написано.':'Звучит ниже, чем написано.'}}}
+const set=on=>{box.hidden=!on;$('t3').className=on?'on':'';if(!on){quiet();seq=null}};
+['t1','t2'].forEach(t=>$(t).addEventListener('click',()=>set(false)));
+$('t3').onclick=()=>{$('t2').click();$('course').hidden=true;$('t2').className='';set(true);menu()};
+loop();
+})();
+</script><div id="songs" hidden>
+<select id="sl" aria-label="Песня"></select>
+<div id="paper" style="background:#fff;color:#000;border-radius:12px;padding:4px"></div>
+<div style="background:var(--card);border:1px solid var(--clay);border-radius:20px;padding:10px;margin:8px 0">
+<select id="md" aria-label="Режим"><option value="tempo">В темпе: песня идёт сама</option><option value="wait">Не спеша: жду, пока сыграешь</option></select>
+<label style="display:flex;gap:8px;align-items:center;justify-content:center">Темп <input id="spd" type="range" min="40" max="120" step="5" value="60" style="accent-color:var(--clay)"><b id="spv">60%</b></label>
+<label><input type="checkbox" id="mt" checked> Метроном</label><br>
+<button id="tr">▶ Играть</button><button id="hr">Послушать</button><button id="trx" hidden>Стоп</button>
+<p style="margin:6px 0;font-size:14px">Совет: нажми на любую ноту в партитуре, чтобы начать с неё.</p>
+<div id="prg" style="height:8px;border-radius:4px;background:var(--bg);overflow:hidden"><div id="prb" style="height:100%;width:0;background:var(--clay)"></div></div>
+<p id="tm" aria-live="polite" style="min-height:2.6em"></p></div>
+<p><button id="rec">● Записать себя</button></p><audio id="pb4"></audio>
+<div id="pl4" hidden style="background:var(--card);border:1px solid var(--clay);border-radius:20px;padding:12px">
+<div style="display:flex;align-items:center;gap:8px"><button id="pp4" aria-label="Играть или пауза" style="width:52px;height:52px;border-radius:50%;background:var(--clay);color:var(--card)">▶</button>
+<input id="sk" type="range" min="0" max="1" step="0.001" value="0" aria-label="Перемотка" style="flex:1;accent-color:var(--clay)"><span id="tt">0:00</span></div>
+<label style="display:flex;gap:8px;align-items:center">Акустика<input id="rv" type="range" min="0" max="1" step="0.05" value="0.2" style="flex:1;accent-color:var(--clay)"></label>
+<label style="display:flex;gap:8px;align-items:center">Тон: тёплый ↔ яркий<input id="tn" type="range" min="-6" max="6" step="1" value="0" style="flex:1;accent-color:var(--clay)"></label>
+<label><input type="checkbox" id="cp" checked> Выровнять громкость</label><br>
+<button id="rdel">Удалить запись</button></div>
+<p id="rm" aria-live="polite"></p>
+<details><summary>Добавить свою песню (ABC)</summary>
+<textarea id="abc" rows="7" style="width:100%;box-sizing:border-box" placeholder="X:1&#10;T:Название&#10;M:4/4&#10;L:1/4&#10;K:C&#10;C D E F | G4 |"></textarea>
+<button id="add">Сохранить</button><button id="del">Удалить выбранную свою</button></details></div>
+<script src="https://cdn.jsdelivr.net/npm/abcjs@6.4.4/dist/abcjs-basic-min.js"></script>
+<script>
+(()=>{
+const h=(t,m,k,body,l)=>`X:1\nT:${t}\nM:${m}\nL:${l||'1/4'}\nQ:1/4=80\nK:${k}\n${body}`;
+const BASE=[
+h('Мерцай, звёздочка','4/4','C','C C G G|A A G2|F F E E|D D C2|\nG G F F|E E D2|G G F F|E E D2|\nC C G G|A A G2|F F E E|D D C2|]'),
+h('У Мэри был ягнёнок','4/4','C','E D C D|E E E2|D D D2|E G G2|\nE D C D|E E E E|D D E D|C4|]'),
+h('Булочки','4/4','C','E D C2|E D C2|C/C/C/C/ D/D/D/D/|E D C2|]'),
+h('Ода к радости','4/4','C','E E F G|G F E D|C C D E|E3/2 D/ D2|\nE E F G|G F E D|C C D E|D3/2 C/ C2|]'),
+h('Братец Яков','4/4','F','F G A F|F G A F|A B c2|A B c2|\nc/d/ c/B/ A F|c/d/ c/B/ A F|F C F2|F C F2|]'),
+h('Греби, греби на лодке','6/8','C','C3 C3|C2 D E3|E2 D E2 F|G6|\nc c c G G G|E E E C C C|G2 F E2 D|C6|]','1/8'),
+h('Бубенчики','4/4','C','E E E2|E E E2|E G C3/2 D/|E4|\nF F F3/2 F/|F E E E/E/|E D D E|D2 G2|\nE E E2|E E E2|E G C3/2 D/|E4|\nF F F F|F E E E/E/|G G F D|C4|]'),
+h('God Rest Ye Merry Gentlemen','4/4','Em','E|E B B A|G F E D|E F G A|B3 E|\nE B B A|G F E D|E F G A|B3 B|\nc A B c|d e B A|G E F G|A2 G A|\nB2 c B|B A G F|E2 G F|E2 A2|\nG2 G A|B c d e|B2 A2|G2 F2|E4|]'),
+h('Auld Lang Syne','4/4','C','C|F3/2 E/ F A|G3/2 F/ G A|F3/2 F/ A c|d3 d|\nc3/2 A/ A F|G3/2 F/ G A|F3/2 D/ D C|F3 d|\nc3/2 A/ A F|G3/2 F/ G d|c3/2 A/ A c|d3 d|\nc3/2 A/ A F|G3/2 F/ G A|F3/2 D/ D C|F3|]'),
+h('Amazing Grace','3/4','F','C|F2 A/F/|A2 G|F2 D|C2 C|\nF2 A/F/|A2 G|c3-|c2 A|\nc3/2 A/ c/A/|F2 C|D3/2 F/ F/D/|C2 C|\nF2 A/F/|A2 G|F3-|F2|]')];
+let vo,ev=[],run=null,startIdx=0,bm=750,perBar=4,timers4=[],hist4=[],lastOk=0,prev=0;
+const AMB='#e0a030',GRN='#2e8b45',RED='#d33',col=(e,c)=>e.el.forEach(x=>x.style.fill=c);
+const semi=p=>((p-72)%12+12)%12,kOf=p=>N.findIndex(x=>x[2]%12===semi(p));
+function build(){ev=[];if(!vo)return;vo.setUpAudio();vo.setTiming();const t=vo.noteTimings||[];bm=60000/(vo.getBpm()||80);perBar=Math.max(1,Math.round(vo.millisecondsPerMeasure()/bm));
+ for(let i=0;i<t.length-1;i++){if(t[i].type!=='event')continue;const m=t[i].midiPitches;ev.push({ms:t[i].milliseconds,end:t[i+1].milliseconds,p:m&&m.length?m[0].pitch:null,el:(t[i].elements||[]).flat(),sc:t[i].startChar})}
+ startIdx=0;ev.sort((a,b)=>a.ms-b.ms)}
+function stopTr(msg){timers4.forEach(clearTimeout);timers4=[];if(run)hush();run=null;ev.forEach(e=>col(e,''));$('trx').hidden=true;$('tr').hidden=false;$('hr').hidden=false;$('prb').style.width='0';$('tm').textContent=msg||''}
+function pick(sc){const i=ev.findIndex(e=>e.sc>=sc&&e.p!==null);if(i<0||run)return;startIdx=i;ev.forEach(e=>col(e,''));col(ev[i],AMB);$('tm').textContent='Начнём с выбранной ноты.'}
+function click(at,acc){const a=ctx(),o=a.createOscillator(),g=a.createGain();o.frequency.value=acc?1500:1000;g.gain.setValueAtTime(acc?.07:.04,at);g.gain.exponentialRampToValueAtTime(.001,at+.05);o.connect(g).connect(out());o.start(at);o.stop(at+.06)}
+function go(kind){stopTr();build();const first=ev.findIndex((e,i)=>i>=startIdx&&e.p!==null);if(first<0){$('tm').textContent='В песне не нашлось нот.';return}
+ const f=$('spd').value/100,base=ev[first].ms,pitched=ev.filter((e,i)=>i>=first&&e.p!==null),far=pitched.filter(n=>n.p<60||n.p>76||[1,3,8].includes(n.p%12)).length;
+ run={kind,f,base,first,lo:first,need:0,held:0,wrong:0,hits:0,miss:0,streak:0,best:0,pitched:pitched.length,t0:0};
+ $('tr').hidden=$('hr').hidden=true;$('trx').hidden=false;
+ if(kind!=='wait'){const lead=perBar*bm/f+300,now=performance.now();run.t0=now+lead;
+  const a=ctx(),ao=a.currentTime+.3-(0);const wall=e=>run.t0+(e-base)/f,au0=a.currentTime+(run.t0-now)/1000;
+  if(kind==='tempo'&&$('mt').checked||kind==='listen'&&$('mt').checked){const last=ev[ev.length-1].end;for(let k=-perBar;(k*bm)<=(last-base);k++)click(au0+k*bm/f/1000,k%perBar===0)}
+  if(kind==='listen')ev.forEach((e,i)=>{if(i>=first&&e.p!==null)ocaNote(523.25*2**((e.p-72)/12),au0+(e.ms-base)/f/1000,Math.max(.15,(e.end-e.ms)/f/1000*.94),.7)});
+  $('tm').textContent=kind==='listen'?'Слушай…':`Отсчёт: ${perBar} доли, потом играй. `+(far?`Нот вне диапазона окарины: ${far}.`:'');
+ }else $('tm').textContent='Играй красную ноту. Времени сколько угодно.'+(far?` Нот вне диапазона окарины: ${far}.`:'');
+ if(kind!=='listen'&&!an)$('mic').onclick().then(()=>{if(!an){stopTr('Нет доступа к микрофону.')}});
+ if(kind==='wait')col(ev[first],AMB);run.cur=first}
+function match(f,p){let d=1200*Math.log2(f/523.25)-(p-72)*100;d-=1200*Math.round(d/1200);d-=off[kOf(p)]||0;return d}
+function tick(now,dt){if(!run)return;const f=run.f,wall=e=>run.t0+(e-run.base)/f;
+ if(run.kind==='listen'){const last=ev[ev.length-1];let cur=-1;ev.forEach((e,i)=>{if(i>=run.first&&e.p!==null&&now>=wall(e.ms)&&now<wall(e.end))cur=i});
+  ev.forEach((e,i)=>{if(e.p!==null&&i>=run.first)col(e,i===cur?AMB:i<cur?GRN:'')});$('prb').style.width=Math.max(0,Math.min(100,(now-run.t0)/(wall(last.end)-run.t0)*100))+'%';
+  if(now>wall(last.end)+300)stopTr('Это можно сыграть. Нажми «Играть».');return}
+ let d=null,ok=false;
+ if(an&&!(run.kind==='tempo'&&now<run.t0-200)){an.getFloatTimeDomainData(buf);const fr=pitch(buf,ac.sampleRate);if(fr){lastOk=now;run.fr=fr}else run.fr=0}
+ const heard=run.fr&&now-lastOk<130;
+ if(run.kind==='wait'){const e=ev[run.cur];if(!e)return;
+  if(run.lock){if(!heard||Math.abs(match(run.fr,e.p))>75)run.lock=false;else return}
+  if(heard){d=match(run.fr,e.p);hist4.push(d);if(hist4.length>3)hist4.shift();d=[...hist4].sort((x,y)=>x-y)[hist4.length>>1];ok=Math.abs(d)<=75}else{hist4=[];run.held=0;run.wrong=0}
+  if(ok){run.wrong=0;run.held+=dt;if(run.held>=.1){col(e,GRN);run.hits++;let n=run.cur+1;while(n<ev.length&&ev[n].p===null)n++;run.held=0;run.lock=true;
+    if(n>=ev.length){const h=run.hits;stopTr(`Сыграно целиком: ${h} нот. Попробуй в темпе.`);return}
+    run.cur=n;col(ev[n],AMB);ev[n].el[0]&&ev[n].el[0].scrollIntoView({block:'center',behavior:'smooth'});$('prb').style.width=(n-run.first)/(ev.length-run.first)*100+'%'}}
+  else if(heard){run.held=0;run.wrong+=dt;if(run.wrong>.5)$('tm').textContent=d>0?'Звучит выше нужной ноты.':'Звучит ниже нужной ноты.'}
+  return}
+ // в темпе
+ $('prb').style.width=Math.max(0,Math.min(100,(now-run.t0)/(wall(ev[ev.length-1].end)-run.t0)*100))+'%';
+ if(now<run.t0){$('tm').textContent='Отсчёт… '+Math.ceil((run.t0-now)/(bm/f));return}
+ let curI=-1;
+ for(let i=run.lo;i<ev.length;i++){const e=ev[i];if(e.p===null){if(i===run.lo&&now>wall(e.end))run.lo++;continue}
+  const ws=wall(e.ms)-130,we=wall(e.end)-20;
+  if(now<ws){if(curI<0)curI=i;break}
+  if(!e.done){e.need=e.need||Math.min(.13,(e.end-e.ms)/f/1000*.35);
+   if(heard&&Math.abs(match(run.fr,e.p))<=75)e.acc=(e.acc||0)+dt;
+   if(e.acc>=e.need){e.done=1;col(e,GRN);run.hits++;run.streak++;run.best=Math.max(run.best,run.streak);$('tm').textContent=run.streak>=4?`Серия: ${run.streak}`:'Хорошо!'}
+   else if(now>we){e.done=2;col(e,RED);run.miss++;run.streak=0}
+   else if(curI<0)curI=i}
+  if(e.done&&i===run.lo&&now>we)run.lo++}
+ if(curI>=0&&!ev[curI].done){col(ev[curI],AMB);const el=ev[curI].el[0];if(run.scr!==curI&&el){run.scr=curI;el.scrollIntoView({block:'center',behavior:'smooth'})}}
+ if(now>wall(ev[ev.length-1].end)+200){const n=run.pitched,pc=Math.round(run.hits/n*100),st=pc>=90?'★★★':pc>=70?'★★☆':pc>=40?'★☆☆':'☆☆☆';
+  const m=`${st} Попал в ${run.hits} из ${n} нот (${pc}%), лучшая серия ${run.best}.`;ev.forEach(e=>{e.done=0;e.acc=0});stopTr(m)}}
+function loop(){requestAnimationFrame(loop);const now=performance.now(),dt=Math.min((now-prev)/1000,.1);prev=now;if(!$('songs').hidden)tick(now,dt)}
+$('spd').oninput=()=>$('spv').textContent=$('spd').value+'%';
+$('tr').onclick=()=>go($('md').value);$('hr').onclick=()=>go('listen');$('trx').onclick=()=>stopTr('Остановлено.');
+let own=[];try{own=JSON.parse(localStorage.mySongs)||[]}catch(e){}
+const all=()=>BASE.concat(own),title=a=>(a.match(/^T:\s*(.+)$/m)||[0,'Без названия'])[1];
+function render(){if(typeof stopTr==='function')stopTr();if(!window.ABCJS){$('paper').textContent='Не загрузилась библиотека нот. Проверь интернет и обнови страницу.';return}
+ vo=ABCJS.renderAbc('paper',all()[+$('sl').value],{responsive:'resize',staffwidth:400,clickListener:a=>pick(a.startChar),wrap:{minSpacing:1.6,maxSpacing:2.7,preferredMeasuresPerLine:3}})[0];build()}
+function fill(i){$('sl').innerHTML='';all().forEach((a,j)=>$('sl').add(new Option(title(a),j)));$('sl').value=i;render()}
+const store=()=>{try{localStorage.mySongs=JSON.stringify(own)}catch(e){$('rm').textContent='Браузер не дал сохранить песню.'}};
+$('sl').onchange=render;
+$('add').onclick=()=>{const t=$('abc').value.trim();if(!/^K:/m.test(t)){$('rm').textContent='В тексте должна быть строка K: (тональность).';return}own.push(t);store();fill(all().length-1);$('abc').value=''};
+$('del').onclick=()=>{const i=+$('sl').value-BASE.length;if(i<0){$('rm').textContent='Встроенные песни не удаляются.';return}own.splice(i,1);store();fill(0)};
+let mr,url;
+const au=$('pb4'),mmss=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+function room(){if(wet)return;const a=ctx(),src=au_src=a.createMediaElementSource(au),cv=a.createConvolver(),n=a.sampleRate*1.8|0,ir=a.createBuffer(2,n,a.sampleRate);
+ for(let c=0;c<2;c++){const d=ir.getChannelData(c);for(let i=0;i<n;i++)d[i]=(Math.random()*2-1)*(1-i/n)**3*.18}
+ cv.buffer=ir;wet=a.createGain();lo=a.createBiquadFilter();hi=a.createBiquadFilter();cmp=a.createDynamicsCompressor();mk=a.createGain();const hp=a.createBiquadFilter();
+ hp.type='highpass';hp.frequency.value=70;lo.type='lowshelf';lo.frequency.value=250;hi.type='highshelf';hi.frequency.value=3000;
+ src.connect(hp).connect(lo).connect(hi).connect(cmp).connect(mk);mk.connect(a.destination);mk.connect(cv);cv.connect(wet).connect(a.destination);fx()}
+let wet,lo,hi,cmp,mk,au_src;
+function fx(){if(!wet)return;const t=+$('tn').value;lo.gain.value=-t;hi.gain.value=t;wet.gain.value=+$('rv').value*.7;
+ cmp.threshold.value=$('cp').checked?-32:0;cmp.ratio.value=$('cp').checked?5:1;mk.gain.value=$('cp').checked?1.5:1}
+const icon=()=>$('pp4').textContent=au.paused?'▶':'❚❚';
+au.onplay=au.onpause=au.onended=icon;
+au.ontimeupdate=()=>{$('sk').value=len?au.currentTime/len:0;$('tt').textContent=mmss(au.currentTime)+' / '+mmss(len)};
+$('pp4').onclick=()=>{room();ctx();au.paused?au.play():au.pause()};
+$('sk').oninput=()=>{au.currentTime=$('sk').value*len};
+$('rv').oninput=$('tn').oninput=$('cp').onchange=fx;
+function drop(){au.pause();if(url)URL.revokeObjectURL(url);url=null;au.removeAttribute('src');au.load();$('pl4').hidden=true}
+$('rdel').onclick=()=>{drop();$('rm').textContent='Запись удалена.'};
+const stopRec=()=>{if(mr&&mr.state==='recording')mr.stop()};
+$('rec').onclick=async()=>{if(mr&&mr.state==='recording')return stopRec();
+ try{const st=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}),parts=[];
+  hush();au.pause();mr=new MediaRecorder(st);mr.ondataavailable=e=>parts.push(e.data);
+  mr.onstop=()=>{st.getTracks().forEach(t=>t.stop());drop();len=(performance.now()-t0)/1000;url=URL.createObjectURL(new Blob(parts,{type:mr.mimeType}));au.src=url;$('pl4').hidden=false;$('sk').value=0;$('tt').textContent='0:00 / '+mmss(len);$('rec').textContent='● Записать себя';$('rm').textContent=''};
+  mr.start();t0=performance.now();$('rec').textContent='■ Остановить запись';$('rm').textContent='Идёт запись…';
+ }catch(e){$('rm').textContent='Нет доступа к микрофону.'}};
+loop();
+const set=on=>{$('songs').hidden=!on;$('t4').className=on?'on':'';if(!on){stopRec();$('pb4').pause()}};
+['t1','t2','t3'].forEach(t=>$(t).addEventListener('click',()=>set(false)));
+$('t4').onclick=()=>{$('t2').click();$('course').hidden=true;$('t2').className='';set(true);render()};
+fill(0);
 })();
 </script></body></html>
