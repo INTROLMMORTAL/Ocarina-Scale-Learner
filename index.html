@@ -82,12 +82,19 @@ function synthNote(freq,at,len,vol=1){const dest=out(),g=ac.createGain(),o=ac.cr
  const nb=ac.createBuffer(1,Math.ceil(ac.sampleRate*len),ac.sampleRate),data=nb.getChannelData(0);for(let j=0;j<data.length;j++)data[j]=Math.random()*2-1;
  const n=ac.createBufferSource(),bp=ac.createBiquadFilter(),ng=ac.createGain();n.buffer=nb;bp.type='bandpass';bp.frequency.value=freq*2;bp.Q.value=2;ng.gain.value=.08;
  n.connect(bp).connect(ng).connect(g);const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=freq*4;o.connect(lp).connect(g);g.connect(dest);o.start(at);v.start(at);n.start(at);o.stop(end);v.stop(end)}
-let SB=null;
-(async()=>{const urls=['https://gleitz.github.io/midi-js-soundfonts/MusyngKite/ocarina-mp3.js','https://paulrosen.github.io/midi-js-soundfonts/MusyngKite/ocarina-mp3.js','https://paulrosen.github.io/midi-js-soundfonts/FluidR3_GM/ocarina-mp3.js'];
- for(const url of urls){try{const t=await(await fetch(url)).text(),a=ac=ac||new AudioContext({latencyHint:'playback'}),re=/"([A-G][b#]?)(\d)"\s*:\s*"data:audio\/mp3;base64,([^"]+)"/g,SM={C:0,D:2,E:4,F:5,G:7,A:9,B:11},jobs=[];let x;
-  while(x=re.exec(t)){const m=12*(+x[2]+1)+SM[x[1][0]]+(x[1][1]==='b'?-1:x[1][1]==='#'?1:0);if(m<66||m>100)continue;const bin=atob(x[3]),u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);
-   jobs.push([m,u8])}
-  const res=[];for(const [m,u8] of jobs){const b=await a.decodeAudioData(u8.buffer),c=b.getChannelData(0);let pk=0;for(let i=0;i<c.length;i+=7)pk=Math.max(pk,Math.abs(c[i]));res.push({m,b,g:.55/(pk||1)});await new Promise(r=>setTimeout(r,25))}res.sort((p,q)=>p.m-q.m);if(res.length>6){SB=res;break}}catch(e){}}})();
+let SB=null;const SBC={};let SBname='ocarina';
+async function loadInst(name){SBname=name;if(SBC[name]){SB=SBC[name];return}
+ const bases=['https://gleitz.github.io/midi-js-soundfonts/MusyngKite/','https://paulrosen.github.io/midi-js-soundfonts/MusyngKite/','https://paulrosen.github.io/midi-js-soundfonts/FluidR3_GM/'];
+ for(const base of bases){try{const t=await(await fetch(base+name+'-mp3.js')).text(),a=ac=ac||new AudioContext({latencyHint:'playback'}),re=/"([A-G][b#]?)(\d)"\s*:\s*"data:audio\/mp3;base64,([^"]+)"/g,SM={C:0,D:2,E:4,F:5,G:7,A:9,B:11},jobs=[];let x;
+  while(x=re.exec(t)){const m=12*(+x[2]+1)+SM[x[1][0]]+(x[1][1]==='b'?-1:x[1][1]==='#'?1:0);if(m<66||m>100)continue;const bin=atob(x[3]),u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);jobs.push([m,u8])}
+  const res=[];for(const [m,u8] of jobs){const b=await a.decodeAudioData(u8.buffer),c=b.getChannelData(0);let pk=0;for(let i=0;i<c.length;i+=7)pk=Math.max(pk,Math.abs(c[i]));res.push({m,b,g:.5/(pk||1)});await new Promise(r=>setTimeout(r,25))}
+  res.sort((p,q)=>p.m-q.m);if(res.length>6){SBC[name]=res;if(SBname===name)SB=res;return}}catch(e){}}}
+loadInst('ocarina');
+// эквалайзер для стандартного звука: общая цепочка, ползунки меняют звук сразу
+let stdG=null,stdEq=[],stdOut=null,stdBus=null;const EQF=[120,400,1200,3000,6000];
+function eqApply(){const el=i=>document.getElementById('eq'+i);stdEq.forEach((b,i)=>{b.gain.value=el(i)?+el(i).value:[1,0,-2,-8,-12][i]})}
+function stdIn(){const a=ctx();if(!stdG){stdG=a.createGain();let prev=stdG;stdEq=EQF.map((f,i)=>{const b=a.createBiquadFilter();b.type=i===0?'lowshelf':i===4?'highshelf':'peaking';b.frequency.value=f;b.Q.value=1;prev.connect(b);prev=b;return b});stdOut=prev;eqApply()}
+ const bs=out();if(stdBus!==bs){try{stdOut.disconnect()}catch(e){}stdOut.connect(bs);stdBus=bs}return stdG}
 let US=[];
 const userMul=()=>{const e=document.getElementById('uv');return e?e.value/50:1},userCut=()=>{const e=document.getElementById('ut');return e?+e.value:7000};
 let NB;const noiseBuf=()=>{if(!NB){NB=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);const d=NB.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}return NB};
@@ -108,8 +115,7 @@ function ocaNote(freq,at,len,vol=1,lg=0,from=null,tg=0){const mine=!document.get
   const off=lg&&from!=null&&!tg?(best.u?.03:.1):0;// фильтры: у стандартного звука срезаем резкие высокие, у «языка» тон раскрывается вместе с нотой
  const lp=ac.createBiquadFilter(),base=best.u?userCut():gcut;lp.type='lowpass';lp.Q.value=.5;
  if(tg){lp.frequency.setValueAtTime(Math.min(base,freq*2.4),at);lp.frequency.exponentialRampToValueAtTime(base,at+.005+tt+.02)}else lp.frequency.value=base;
- if(best.u)src.connect(lp);else{const pk=ac.createBiquadFilter();pk.type='peaking';pk.frequency.value=3000;pk.Q.value=.9;pk.gain.value=-6;const hs=ac.createBiquadFilter();hs.type='highshelf';hs.frequency.value=5000;hs.gain.value=-5;src.connect(pk).connect(hs).connect(lp)}
- lp.connect(g);g.connect(out());src.start(at,off);src.stop(end+.02)}
+ src.connect(lp);lp.connect(g);g.connect(best.u?out():stdIn());src.start(at,off);src.stop(end+.02)}
 function pitch(b,rate,lo=350){
  let e=0;for(const v of b)e+=v*v;if(Math.sqrt(e/b.length)<.004)return 0;
  const min=Math.floor(rate/3000),max=Math.ceil(rate/lo),c=[];
@@ -353,7 +359,7 @@ loop();
 <select id="sl" aria-label="Песня"></select>
 <label style="display:flex;gap:8px;align-items:center;justify-content:center">Размер нот <input id="zm" type="range" min="90" max="230" value="150" style="accent-color:var(--clay)"></label>
 <div id="paper" class="paper" style="background:#fff;color:#000;border-radius:12px;padding:4px"></div>
-<div id="peek" hidden style="position:fixed;z-index:20;background:var(--card);color:var(--fg);border:1px solid var(--clay);border-radius:12px;padding:6px 10px;text-align:center;pointer-events:none"></div>
+<div id="ntip" hidden style="position:fixed;z-index:20;background:var(--card);color:var(--fg);border:1px solid var(--clay);border-radius:12px;padding:6px 10px;text-align:center;pointer-events:none"></div>
 <div id="pgc" hidden style="margin:6px"><button id="pgp">‹ Назад</button> <span id="pgl"></span> <button id="pgn">Вперёд ›</button></div>
 <div style="background:var(--card);border:1px solid var(--clay);border-radius:20px;padding:10px;margin:8px 0">
 <select id="md" aria-label="Режим"><option value="tempo">В темпе: песня идёт сама</option><option value="wait">Не спеша: жду, пока сыграешь</option></select>
@@ -375,6 +381,11 @@ loop();
 <label><input type="checkbox" id="cp" checked> Выровнять громкость</label><br>
 <button id="dl">Скачать с настройками (WAV)</button><button id="rdel">Удалить запись</button></div>
 <p id="rm" aria-live="polite"></p>
+<details><summary>Эквалайзер и тембр стандартного звука</summary>
+<p style="font-size:14px">Если звук режет слух, срежь «3 кГц» и «6 кГц» вниз или выбери более мягкий тембр.</p>
+<select id="inst" aria-label="Тембр"><option value="ocarina">Окарина</option><option value="pan_flute">Свирель (мягче)</option><option value="blown_bottle">Бутылка (очень мягко)</option><option value="recorder">Блок-флейта</option></select>
+<div id="eqw"></div>
+<button id="eqs">Мягкий</button><button id="eqw2">Тёплый</button><button id="eqn">Нейтральный</button></details>
 <details><summary>Мои семплы: звук твоей окарины</summary>
 <p style="font-size:14px">Тихая комната, микрофон в 20–30 см. Для каждой ноты: нажми кнопку и через секунду играй её ровно, без вибрато, 3–4 секунды, средним дыханием. Все 12 нот лучше за один подход, на одном расстоянии. Записи хранятся только в этом браузере.</p>
 <div id="smp"></div><label><input type="checkbox" id="usm" checked> Использовать мои семплы</label>
@@ -414,7 +425,7 @@ function paint(cur){ev.forEach(e=>col(e,''));if(cur<0)return;let ps=cur;while(ps
 function fing(p){const k=N.findIndex(x=>x[2]===p-60);if(k<0)return'<div style="font-size:13px">Этой ноты нет на 6 дырках</div>';const f=N[k][1];
  let o=$('oc').querySelector('path').outerHTML;[[82,62,13],[138,62,13],[75,112,18],[145,112,18],[32,182,14],[188,182,14]].forEach(([x,y,r],i)=>o+=`<circle cx="${x}" cy="${y}" r="${r}" fill="${f[i]==='1'?'currentColor':'none'}" stroke="currentColor" stroke-width="3"/>`);
  return`<b>${N[k][0]}</b><svg viewBox="0 0 220 230" width="84" height="88">${o}</svg>`}
-function peek(el,e){const pk=$('peek');if(!e||e.p===null)return;pk.innerHTML=fing(e.p);pk.hidden=false;const r=el.getBoundingClientRect();let top=r.top-pk.offsetHeight-8;if(top<4)top=r.bottom+8;pk.style.left=Math.max(4,Math.min(innerWidth-pk.offsetWidth-4,r.left+r.width/2-pk.offsetWidth/2))+'px';pk.style.top=top+'px'}
+function peek(el,e){const pk=$('ntip');if(!e||e.p===null)return;pk.innerHTML=fing(e.p);pk.hidden=false;const r=el.getBoundingClientRect();let top=r.top-pk.offsetHeight-8;if(top<4)top=r.bottom+8;pk.style.left=Math.max(4,Math.min(innerWidth-pk.offsetWidth-4,r.left+r.width/2-pk.offsetWidth/2))+'px';pk.style.top=top+'px'}
 function build(){ev=[];if(!vo)return;vo.setUpAudio();vo.setTiming();const t=vo.noteTimings||[];bm=60000/(vo.getBpm()||80);perBar=Math.max(1,Math.round(vo.millisecondsPerMeasure()/bm));
  for(let i=0;i<t.length-1;i++){if(t[i].type!=='event')continue;const m=t[i].midiPitches;ev.push({ms:t[i].milliseconds,end:t[i+1].milliseconds,p:m&&m.length?m[0].pitch:null,el:(t[i].elements||[]).flat(),sc:t[i].startChar})}
  startIdx=0;ev.sort((a,b)=>a.ms-b.ms);elEv=new Map();ev.forEach(e=>e.el.forEach(x=>elEv.set(x,e)))}
@@ -477,15 +488,15 @@ $('tr').onclick=()=>go($('md').value);$('hr').onclick=()=>go('listen');$('trx').
 let own=[];try{own=JSON.parse(localStorage.mySongs)||[]}catch(e){}
 const all=()=>BASE.concat(own),title=a=>(a.match(/^T:\s*(.+)$/m)||[0,'Без названия'])[1];
 function render(){if(typeof stopTr==='function')stopTr();if(!window.ABCJS){$('paper').textContent='Не загрузилась библиотека нот. Проверь интернет и обнови страницу.';return}
- vo=ABCJS.renderAbc('paper',all()[+$('sl').value],{responsive:'resize',oneSvgPerLine:true,staffwidth:Math.round(40000/+$('zm').value),paddingbottom:70,paddingtop:25,clickListener:a=>{pick(a.startChar);const e=ev.find(x=>x.sc===a.startChar&&x.p!==null);if(e&&e.el[0]){peek(e.el[0],e);clearTimeout(peekT);peekT=setTimeout(()=>$('peek').hidden=true,3500)}},wrap:{minSpacing:1.6,maxSpacing:2.7,preferredMeasuresPerLine:3}})[0];svgs=[...$('paper').querySelectorAll('svg')];showPage(0);build()}
+ vo=ABCJS.renderAbc('paper',all()[+$('sl').value],{add_classes:true,responsive:'resize',oneSvgPerLine:true,staffwidth:Math.round(40000/+$('zm').value),paddingbottom:70,paddingtop:25,clickListener:a=>{pick(a.startChar);const e=ev.find(x=>x.sc===a.startChar&&x.p!==null);if(e&&e.el[0]){peek(e.el[0],e);clearTimeout(peekT);peekT=setTimeout(()=>$('ntip').hidden=true,3500)}},wrap:{minSpacing:1.6,maxSpacing:2.7,preferredMeasuresPerLine:3}})[0];svgs=[...$('paper').querySelectorAll('svg')];showPage(0);build()}
 function fill(i){const sl=$('sl');sl.innerHTML='';const gs=[[0,'Начинающим'],[8,'Средний уровень'],[13,'Народные мелодии (несколько страниц)'],[BASE.length,'Мои песни']];let og=null;
  all().forEach((a,j)=>{const g=gs.filter(x=>j>=x[0]).pop();if(!og||og.label!==g[1]){og=document.createElement('optgroup');og.label=g[1];sl.appendChild(og)}og.appendChild(new Option(title(a),j))});sl.value=i;render()}
 const store=()=>{try{localStorage.mySongs=JSON.stringify(own)}catch(e){$('rm').textContent='Браузер не дал сохранить песню.'}};
 let lastMv=0;
 function noteAt(x,y){let best=null,bd=1e9;for(const [el,e] of elEv){if(e.p===null)continue;const r=el.getBoundingClientRect();if(!r.width&&!r.height)continue;const m=10;if(x>=r.left-m&&x<=r.right+m&&y>=r.top-m&&y<=r.bottom+m){const d=Math.hypot(x-(r.left+r.right)/2,y-(r.top+r.bottom)/2);if(d<bd){bd=d;best={el,e}}}}return best}
-$('paper').addEventListener('pointermove',ev2=>{const n=performance.now();if(n-lastMv<60)return;lastMv=n;const h=noteAt(ev2.clientX,ev2.clientY);if(h)peek(h.el,h.e);else $('peek').hidden=true});
-$('paper').addEventListener('pointerdown',ev2=>{const h=noteAt(ev2.clientX,ev2.clientY);if(h){peek(h.el,h.e);clearTimeout(peekT);peekT=setTimeout(()=>$('peek').hidden=true,3500)}});
-$('paper').onmouseleave=()=>$('peek').hidden=true;
+$('paper').addEventListener('pointermove',ev2=>{const n=performance.now();if(n-lastMv<60)return;lastMv=n;const h=noteAt(ev2.clientX,ev2.clientY);if(h)peek(h.el,h.e);else $('ntip').hidden=true});
+$('paper').addEventListener('pointerdown',ev2=>{const h=noteAt(ev2.clientX,ev2.clientY);if(h){peek(h.el,h.e);clearTimeout(peekT);peekT=setTimeout(()=>$('ntip').hidden=true,3500)}});
+$('paper').onmouseleave=()=>$('ntip').hidden=true;
 let zt;$('zm').oninput=()=>{clearTimeout(zt);zt=setTimeout(render,250)};
 $('sl').onchange=render;$('pgp').onclick=()=>showPage(pageNo-1);$('pgn').onclick=()=>showPage(pageNo+1);
 $('add').onclick=()=>{const t=$('abc').value.trim();if(!/^K:/m.test(t)){$('rm').textContent='В тексте должна быть строка K: (тональность).';return}own.push(t);store();fill(all().length-1);$('abc').value=''};
@@ -569,6 +580,14 @@ async function recSmp(k){$('sms').textContent=`${N[k][0]}: приготовьс�
   const rec={data:d,rate,m};await dbDo(x=>x.put(rec,k));await addUS(k,rec);
   const pb=a.createBufferSource(),pg=a.createGain();pg.gain.value=.25;pb.buffer=US.find(x=>x.k===k).b;pb.connect(pg).connect(a.destination);pb.start();$('sms').textContent=`${N[k][0]} записана (слышишь повтор). Нот: ${US.length} из 12.`;
  }catch(e){if(e&&/decode/i.test(e.message||''))try{localStorage.noPcm=1}catch(_){}$('sms').textContent='Не получилось записать: '+(e&&e.message?e.message:'нет доступа к микрофону')+'. Попробуй ещё раз.'}}
+const EQL=['120 Гц: низ','400 Гц: тело','1,2 кГц: середина','3 кГц: резкость','6 кГц: шипение'],EQD=[1,0,-2,-8,-12];
+$('eqw').innerHTML=EQL.map((l,i)=>`<label style="display:flex;gap:8px;align-items:center">${l}<input id="eq${i}" type="range" min="-18" max="12" step="1" value="${EQD[i]}" style="flex:1;accent-color:var(--clay)"></label>`).join('');
+const saveEq=()=>{try{localStorage.ocEq=JSON.stringify({e:[0,1,2,3,4].map(i=>$('eq'+i).value),i:$('inst').value})}catch(e){}};
+try{const q=JSON.parse(localStorage.ocEq);q.e.forEach((v,i)=>$('eq'+i).value=v);$('inst').value=q.i;if(q.i!=='ocarina')loadInst(q.i)}catch(e){}
+[0,1,2,3,4].forEach(i=>$('eq'+i).oninput=()=>{eqApply();saveEq()});
+const setEq=a=>{a.forEach((v,i)=>$('eq'+i).value=v);eqApply();saveEq()};
+$('eqs').onclick=()=>setEq([0,-1,-3,-10,-15]);$('eqw2').onclick=()=>setEq([4,2,-2,-7,-11]);$('eqn').onclick=()=>setEq([0,0,0,0,0]);
+$('inst').onchange=()=>{loadInst($('inst').value);saveEq()};
 try{const p=JSON.parse(localStorage.ocPreset);$('uv').value=p.v;$('ut').value=p.t}catch(e){}
 $('uv').oninput=$('ut').oninput=()=>{try{localStorage.ocPreset=JSON.stringify({v:$('uv').value,t:$('ut').value})}catch(e){}};
 $('ust').onclick=()=>{hush();const a=ctx();let t=a.currentTime+.1,prev=null;[0,2,4,5,7,9,11,12,14,16,14,12,11,9,7,5,4,2,0].forEach(st=>{ocaNote(523.25*2**(st/12),t,.42,.8,1,prev,prev===null?1:0);prev=72+st;t+=.42})};
