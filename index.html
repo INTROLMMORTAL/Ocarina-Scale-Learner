@@ -83,12 +83,13 @@ function synthNote(freq,at,len,vol=1){const dest=out(),g=ac.createGain(),o=ac.cr
  const n=ac.createBufferSource(),bp=ac.createBiquadFilter(),ng=ac.createGain();n.buffer=nb;bp.type='bandpass';bp.frequency.value=freq*2;bp.Q.value=2;ng.gain.value=.08;
  n.connect(bp).connect(ng).connect(g);const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=freq*4;o.connect(lp).connect(g);g.connect(dest);o.start(at);v.start(at);n.start(at);o.stop(end);v.stop(end)}
 let SB=null;const SBC={};let SBname='ocarina';
-async function loadInst(name){SBname=name;if(SBC[name]){SB=SBC[name];return}
+async function _loadInst(name){SBname=name;if(SBC[name]){SB=SBC[name];return}
  const bases=['https://gleitz.github.io/midi-js-soundfonts/MusyngKite/','https://paulrosen.github.io/midi-js-soundfonts/MusyngKite/','https://paulrosen.github.io/midi-js-soundfonts/FluidR3_GM/'];
  for(const base of bases){try{const t=await(await fetch(base+name+'-mp3.js')).text(),a=ac=ac||new AudioContext({latencyHint:'playback'}),re=/"([A-G][b#]?)(\d)"\s*:\s*"data:audio\/mp3;base64,([^"]+)"/g,SM={C:0,D:2,E:4,F:5,G:7,A:9,B:11},jobs=[];let x;
   while(x=re.exec(t)){const m=12*(+x[2]+1)+SM[x[1][0]]+(x[1][1]==='b'?-1:x[1][1]==='#'?1:0);if(m<66||m>100)continue;const bin=atob(x[3]),u8=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);jobs.push([m,u8])}
   const res=[];for(const [m,u8] of jobs){const b=await a.decodeAudioData(u8.buffer),c=b.getChannelData(0);let pk=0;for(let i=0;i<c.length;i+=7)pk=Math.max(pk,Math.abs(c[i]));res.push({m,b,g:.5/(pk||1)});await new Promise(r=>setTimeout(r,25))}
   res.sort((p,q)=>p.m-q.m);if(res.length>6){SBC[name]=res;if(SBname===name)SB=res;return}}catch(e){}}}
+let SBp=null,SBdone=true,USp=null,usDone=false;function loadInst(name){SBdone=false;SBp=_loadInst(name).catch(()=>{}).then(()=>{SBdone=true});return SBp}
 loadInst('ocarina');
 // эквалайзеры: две независимые цепочки на 8 полос (стандартный звук и твои семплы)
 const EQF=[80,200,400,800,1600,3200,6400,10000],EQDEF=[1,0,-1,-2,-5,-9,-13,-16],EQDEFU=[0,0,0,0,0,-1,-2,-4];
@@ -366,7 +367,7 @@ loop();
 <div style="background:var(--card);border:1px solid var(--clay);border-radius:20px;padding:10px;margin:8px 0">
 <select id="md" aria-label="Режим"><option value="tempo">В темпе: песня идёт сама</option><option value="wait">Не спеша: жду, пока сыграешь</option></select>
 <label style="display:flex;gap:8px;align-items:center;justify-content:center">Темп <input id="spd" type="range" min="40" max="120" step="5" value="100" style="accent-color:var(--clay)"><b id="spv">100%</b></label>
-<label><input type="checkbox" id="mt" checked> Метроном</label> <label><input type="checkbox" id="tg" checked> Атака языком</label><br><label style="display:flex;gap:8px;align-items:center;justify-content:center">Плавность переходов <input id="gl" type="range" min="0" max="100" value="0" style="accent-color:var(--clay)"></label>
+<label><input type="checkbox" id="mt" checked> Метроном</label> <label><input type="checkbox" id="tg" checked> Атака языком</label> <label><input type="checkbox" id="usm2" checked> Мои семплы</label><br><label style="display:flex;gap:8px;align-items:center;justify-content:center">Плавность переходов <input id="gl" type="range" min="0" max="100" value="0" style="accent-color:var(--clay)"></label>
 <label style="display:flex;gap:8px;align-items:center;justify-content:center">Сила атаки языком <input id="ta" type="range" min="0" max="100" value="30" style="accent-color:var(--clay)"></label>
 <label style="display:flex;gap:8px;align-items:center;justify-content:center">Мягкость стандартного звука <input id="gc" type="range" min="2500" max="9000" step="100" value="4200" style="accent-color:var(--clay)"></label><br>
 <button id="tr">▶ Играть</button><button id="hr">Послушать</button><button id="trx" hidden>Стоп</button>
@@ -421,7 +422,7 @@ h('Amazing Grace','3/4','F','C|F2 A/F/|A2 G|F2 D|C2 C|\nF2 A/F/|A2 G|c3-|c2 A|\n
 BASE.push(...["X: 1\nT:The Boar's Head\nM:4/4\nL:1/4\nQ:1/4=80\nC:Традиционная (Nottingham Music Database)\nK:C\n|:G|\"C\"c2 cc|\"G\"Bc \"C\"G3/2E/2|\"F\"FF \"Dm\"AF| [1\"G\"GA/2B/2 \"C\"c:| [2\"G\"GA/2B/2 \"C\"c2||\n\"C\"ee \"G\"dd|\"Am\"AA \"Em\"G3/2E/2|\"F\"FF \"Dm\"AF|\"G\"GA/2B/2 \"C\"c||", "X: 7\nT:Highland Mary\nM:4/4\nL:1/4\nQ:1/4=80\nC:Традиционная (Nottingham Music Database)\nK:G\nD|\"G\"GG \"D7\"G/2F/2E/2D/2|\"G\"GA/2B/2 \"C\"cB/2c/2|\"G\"dd \"C\"A/2c/2B/2A/2|\\\n\"Am\"GF \"D7\"D2|\n\"G\"GG \"D7\"G/2F/2E/2D/2|\"G\"GA/2B/2 \"C\"cB/2c/2|\"G\"dd \"D7\"A/2c/2B/2A/2|\"G\"G2 G||\nB/2c/2|\"G\"dd dc/2B/2|\"C\"cc cB/2c/2|\"G\"de d/2c/2B/2A/2|\"Am\"GF \"D7\"D2|\n\"G\"GG \"D7\"G/2F/2E/2D/2|\"G\"GA/2B/2 \"C\"cB/2c/2|\"G\"dd \"D7\"A/2c/2B/2A/2|\"G\"G2 G||", "X: 63\nT:Lord of the Dance\nM:4/4\nL:1/4\nQ:1/4=90\nC:Традиционная (Nottingham Music Database)\nK:G\n\"D7\"D|\"G\"GG/2G/2 \"Em\"B/2A/2B/2c/2|\"Bm\"dd/2d/2 \"Em\"BB/2B/2|\"Am\"AA AA/2B/2|\\\n\"Am\"c/2B/2A/2G/2 \"D7\"FD/2D/2|\n\"G\"GG/2G/2 \"Em\"B/2A/2B/2c/2|\"Bm\"dd/2d/2 \"Em\"BB/2B/2|\"Am\"AA \"D7\"BB/2A/2|\\\n\"C\"GG \"G\"G2|\"G\"d2 \"Em\"B3/2A/2|\"G\"B/2c/2B/2A/2 \"Em\"G2|\n\"G\"BB/2c/2 dc/2B/2|\"Am\"AA \"D7\"AD/2D/2|\"G\"GG \"C\"G3/2A/2|\\\n\"G\"B/2A/2\"D7\"B/2c/2 \"G\"dc/2B/2|\"Am\"AA \"D7\"BB/2A/2|\"G\"G\"C\"G\n\"G\"GB/2B/2|\"Am\"AA \"D7\"BB/2A/2|\"G\"G\"C\"G \"G\"G||", "X: 28\nT:Sweet Jenny Jones\nM:3/4\nL:1/4\nQ:1/4=80\nC:Традиционная (Nottingham Music Database)\nK:C\nA/2B/2|cGE|C3/2D/2E|FAd|BGB|cGE|F3/2G/2A|GcB|c2:|\nc/2d/2|ece|dBG|cAc|BGc/2d/2|ece|dBG|cBA|G2||", "X: 21\nT:Келвингроув\nM:3/4\nL:1/4\nQ:1/4=70\nC:Традиционная (Nottingham Music Database)\nK:G\nG/2A/2|\"G\"B2d|\"D/a\"A2B|\"G/b\"G2F|\"G\"E2D|\"C\"E3|\"A7/c+\"A2B|\"D7\"A3-|\"D7\"AGA|\n\"G\"B2d|\"D/a\"A2B|\"G/b\"G2F|\"G\"E2D|\"C\"E3|\"Cm\"G2A|\"G\"G3-|\"G\"GAB||\n\"Am\"c2B|\"Am7/g\"c2d|\"D7/f+\"e3-|\"D7\"eBc|\"G\"d2B|\"A7/c+\"A2G|\"D7\"A3-|\"D7\"AGA|\n\"G\"B2d|\"D/f+\"A2B|\"Em\"G2F|\"Em\"E2D|\"C\"E3|\"Cm\"G2A|\"G\"G3-|\"G\"G2||", "X: 31\nT:Liza Jane\nM:4/4\nL:1/4\nQ:1/4=90\nC:Традиционная (Nottingham Music Database)\nK:D\nD/2E/2|\"D\"FF \"A7\"ED|\"D\"FA A3/2A/2|\"G\"BA -\"D\"AF|\"Em\"\"C\"A2 -\"A7\"\"C\"A2|\\\n\"D\"FF \"A7\"ED|\"D\"FA A3/2A/2|\"Em\"FF -\"A7\"FE|\"D\"D3:|\nA|\"D\"dd2A|\"G\"\"Em\"B2 \"D\"A2|\"G\"\"Em\"BA -\"D\"AF|\"Em\"\"C\"A2 -\"A7\"\"C\"A2|\"D\"dd2A|\\\n\"G\"\"Em\"B2 \"D\"A2|\"Em\"FF -\"A7\"FE|\"D\"D3:|", "X: 5\nT:Good Christian Men Rejoice\nM:6/8\nL:1/8\nQ:1/4=80\nC:Традиционная (Nottingham Music Database)\nK:F\nF|\"F\"F2F A2B|\"F\"c2d \"C7\"c2c|\"F\"F2F A2B|\"F\"c2d \"C7\"c3|\"F\"c2d c2B|\n\"F\"A2G \"Dm\"F3|\"F\"F3 \"F/a\"F3|\"Bb\"G2G \"C7\"A2G|\"Bb\"F2G \"F\"A3|\"F\"c2d c2B|\\\n\"F\"A2G \"Dm\"F2F|\n\"Bb\"G2G \"C7\"A2G|\"Bb\"F2G \"F\"A3|\"Dm\"D2D \"A7\"E2E|\"Dm\"F3 \"C7\"c3|\"F\"A2A \"C7\"G2G|\\\n\"F\"F3 -F2:|", "X: 10\nT:Wassail\nM:6/8\nL:1/8\nQ:1/4=80\nC:Традиционная (Nottingham Music Database)\nK:Dm\nD|\"Dm\"D2A A2G|\"Dm\"F2F F2E|\"Dm\"D2E F2G|\"A7\"A3 -A2D|\"Dm\"D2A A2G|\"Dm\"F2F F2E|\\\n\"Dm\"D2E F2G|\"A7\"A6 ||\nM:4/4\nL:1/4\n\"C7\"AB \"F\"c\"Bb\"d|\"F\"c2 AG|\"F\"FG \"Bb\"FD|\"C\"C2 FG|\\\nM:6/8\nL:1/8\n\"Dm\"A3B2c |\"Dm\"D3F2F |\"Dm\"FA2\"C\"GE2 |\"Dm\"D3-D2:|", "X: 40\nT:Scots Wha Hae\nM:3/4\nL:1/4\nQ:1/4=80\nC:Традиционная (Nottingham Music Database)\nK:F\nC|\"F\"C2C|\"C7\"C2D|\"F\"C2D|\"F\"F3|\"Bb\"D2D|\"Bb\"D2C|\"Bb\"D2E|\"Bb\"F2G|\"F\"A2A|\"A7\"G2F|\n\"Dm\"F2G|\"A7\"A2G|\"Dm\"F2D|\"Bb\"D2C|\"F\"C3-|\"C7\"C3|\"F\"A2A|\"F\"A2G|\"F\"A2B|\"F\"c3|\\\n\"C\"G2G|\n\"G7\"G2F|\"C\"G2A|\"C7\"B3|\"F\"c2A|\"A7\"G2F|\"Dm\"F2\"A7\"G|\"Dm\"A3|\"Bb\"F2D|\"Bb\"D2C|\"F\"C3-\\\n|\"F\"C2:|", "X: 10\nT:Avon Jig\nM:6/8\nQ:1/4=80\nC:Традиционная (Nottingham Music Database)\nK:Em\nB|\"Em\"e2e B2B|GAB E3|\"D7\"FED AGF|FED AGF|\n\"Em\"e2e B2B|\"Em\"GAB E3|\"D7\"FED A2A|\"Em\"GEE E2::\nD|\"G\"G2G B2B|\"D7\"ABA D3|\"G\"G2G B2B|\"Am\"d2d \"D7\"cBA|\"G\"G2G B2B|\"D7\"ABA D3|\\\n\"Em\"EFG \"A7\"FED|\"Em\"E3 -E2:|", "X: 38\nT:Дорога в Данди\nM:3/4\nL:1/4\nQ:1/4=90\nC:Традиционная (Nottingham Music Database)\nK:G\nd|\"G\"d3/2c/2B|\"G\"BAD|\"C\"GFE|\"G\"DGB|\"C\"c3/2d/2e|\"G\"dBG|\"A7\"(3G/2A/2G/2FG|\n\"D7\"A2d|\"G\"d3/2c/2B|\"G\"BAD|\"C\"GFE|\"G\"DGB|\"C\"c3/2d/2e|\"G\"dBG|\"D7\"cAF|\n\"G\"G2D|\"D7\"A2D|\"G\"B2D|\"Am\"cAF|\"D7\"DEF|\"G\"G3/2B/2d|\"G\"dBG|\"A7\"(3G/2A/2G/2FG|\n\"D7\"A2D|\"D7\"A2c|\"D7\"A2D|\"G\"B2d|\"G7\"d2G|\"C\"c3/2d/2e|\"G\"dBG|\"D7\"cAF|G2:|", "X: 8\nT:Pany Corlan yr Wyn\nM:4/4\nL:1/4\nQ:1/4=90\nC:Традиционная (Nottingham Music Database)\nK:G\nD|\"G\"GG/2A/2 BG|\"Am\"cA/2B/2 \"D7\"cA|\"G\"BG GB|\"D7\"dA FD|\n\"G\"GG/2A/2 BG|\"Am\"cA/2B/2 \"D7\"cA|\"G\"BG \"D7\"F/2G/2A/2F/2|\"G\"GG G:|\nd/2c/2|\"G\"Bd \"Em\"dc/2B/2|\"Am\"A/2B/2c/2d/2 \"D7\"cB/2A/2|\"G\"GB \"Em\"BA/2G/2|\\\n\"D7\"F/2G/2A/2B/2 AD|\n\"G\"GG/2A/2 BG|\"Am\"cA/2B/2 \"D7\"cA|\"G\"BG \"D7\"F/2G/2A/2F/2|\"G\"GG G:|\nd/2c/2|\"G\"Bd \"Em\"dc/2B/2|\"Am\"A/2B/2c/2d/2 \"D7\"cB/2A/2|\"G\"GB \"Em\"BA/2G/2|\n\"D7\"F/2G/2A/2B/2 AD|\"G\"GG/2A/2 BG|\"Am\"cA/2B/2 \"D7\"cA|\"G\"BG GB|\"D7\"dA FD|\n\"G\"GG/2A/2 BG|\"Am\"cA/2B/2 \"D7\"cA|\"G\"BG \"D7\"F/2G/2A/2F/2|\"G\"GG G:|"]);
 let elEv=new Map(),peekT,svgs=[],pageNo=0,vo,ev=[],run=null,startIdx=0,bm=750,perBar=4,timers4=[],hist4=[],lastOk=0,prev=0;
 const AMB='#e0a030',GRN='#2e8b45',RED='#d33',col=(e,c)=>e.el.forEach(x=>x.style.fill=c);
-const semi=p=>((p-72)%12+12)%12,kOf=p=>N.findIndex(x=>x[2]%12===semi(p));
+const semi=p=>((p-72)%12+12)%12,kOf=p=>{const k=N.findIndex(x=>x[2]===p-60);return k<0?N.findIndex(x=>x[2]%12===semi(p)):k},tol=p=>p-60>=12?90:75;
 const hasTitle=()=>svgs.length&&!svgs[0].querySelector('.abcjs-note,.abcjs-rest')?1:0,pageOf=i=>{const t=hasTitle();return i<t?0:Math.floor((i-t)/3)};
 function showPage(p){const t=hasTitle(),pages=Math.max(1,Math.ceil((svgs.length-t)/3));pageNo=Math.max(0,Math.min(pages-1,p));svgs.forEach((v,i)=>v.style.display=pageOf(i)===pageNo?'':'none');$('pgc').hidden=pages<=1;$('pgl').textContent=`Страница ${pageNo+1} из ${pages}`}
 function turn(el){const sv=el&&el.closest?el.closest('svg'):null,i=svgs.indexOf(sv);if(i>=0&&pageOf(i)!==pageNo)showPage(pageOf(i))}
@@ -436,26 +437,27 @@ function build(){ev=[];if(!vo)return;vo.setUpAudio();vo.setTiming();const t=vo.n
 function stopTr(msg){clk.forEach(o=>{try{o.stop()}catch(e){}});clk=[];timers4.forEach(clearTimeout);timers4=[];if(run)hush();run=null;ev.forEach(e=>col(e,''));$('trx').hidden=true;$('tr').hidden=false;$('hr').hidden=false;$('prb').style.width='0';$('tm').textContent=msg||''}
 function pick(sc){const i=ev.findIndex(e=>e.sc>=sc&&e.p!==null);if(i<0||run)return;startIdx=i;ev.forEach(e=>col(e,''));col(ev[i],AMB);turn(ev[i].el[0]);$('tm').textContent='Начнём с выбранной ноты.'}
 let clk=[];function click(at,acc){const a=ctx(),o=a.createOscillator(),g=a.createGain();o.frequency.value=acc?2600:1900;g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(acc?.3:.2,at+.001);g.gain.exponentialRampToValueAtTime(.001,at+.045);o.connect(g).connect(a.destination);o.start(at);o.stop(at+.06);clk.push(o)}
-function go(kind){stopTr();build();const first=ev.findIndex((e,i)=>i>=startIdx&&e.p!==null);if(first<0){$('tm').textContent='В песне не нашлось нот.';return}
+function go(kind){if(kind!=='wait'&&!go.w&&(!SBdone||!usDone)){go.w=1;stopTr('Загружаю звук…');Promise.race([Promise.all([SBp,USp]),new Promise(r=>setTimeout(r,8000))]).then(()=>{go.w=0;go(kind)});return}
+ stopTr();build();const first=ev.findIndex((e,i)=>i>=startIdx&&e.p!==null);if(first<0){$('tm').textContent='В песне не нашлось нот.';return}
  const f=$('spd').value/100,base=ev[first].ms,pitched=ev.filter((e,i)=>i>=first&&e.p!==null),far=pitched.filter(n=>n.p<60||n.p>76||[1,3,8].includes(n.p%12)).length;
  run={kind,f,base,first,lo:first,lastSc:0,need:0,held:0,wrong:0,hits:0,miss:0,streak:0,best:0,pitched:pitched.length,t0:0};
  {const a0=ctx();run.lat=((a0.outputLatency||0)+(a0.baseLatency||0))*1000}
  $('tr').hidden=$('hr').hidden=true;$('trx').hidden=false;
  if(kind!=='wait'){const lead=kind==='listen'?150:perBar*bm/f+300,now=performance.now();run.t0=now+lead;
-  const a=ctx(),ao=a.currentTime+.3-(0);const wall=e=>run.t0+(e-base)/f,au0=a.currentTime+(run.t0-now)/1000;
+  const a=ctx(),ao=a.currentTime+.3-(0);const wall=e=>run.t0+(e-base)/f,au0=a.currentTime+(run.t0-now)/1000;run.a0=au0;
   if(kind==='tempo'&&$('mt').checked){const last=ev[ev.length-1].end;for(let k=-perBar;(k*bm)<=(last-base);k++)click(au0+k*bm/f/1000,k%perBar===0)}
   if(kind==='listen'){run.si=first;const tg0=$('tg').checked;
-   const push=()=>{const n=performance.now(),a2=ctx();while(run.si<ev.length){const i=run.si,e=ev[i];if(e.p===null){run.si++;continue}const w=wall(e.ms);if(w>n+2500)break;
+   const push=()=>{const a2=ctx(),n=run.t0+(a2.currentTime-run.a0)*1000;while(run.si<ev.length){const i=run.si,e=ev[i];if(e.p===null){run.si++;continue}const w=wall(e.ms);if(w>n+2500)break;
     const nx=ev[i+1],pv=ev[i-1],contig=!!(pv&&i>first&&pv.p!==null&&Math.abs(pv.end-e.ms)<2),nxc=!!(nx&&nx.p!==null&&Math.abs(nx.ms-e.end)<2),
      tg=tg0&&(!contig||pv.p===e.p),nTg=nxc&&tg0&&nx.p===e.p,lg=nxc&&!nTg?1:0,legato=contig&&!tg,dS=(e.end-e.ms)/f/1000;
-    ocaNote(523.25*2**((e.p-60)/12),a2.currentTime+(w-n)/1000,Math.max(.12,nTg?dS-Math.min(.05,dS*.2):dS*(lg?1:.92)),.7,lg||legato?1:0,legato?pv.p:null,tg?1:0);run.si++}};
+    ocaNote(523.25*2**((e.p-60)/12),run.a0+(w-run.t0)/1000,Math.max(.12,nTg?dS-Math.min(.05,dS*.2):dS*(lg?1:.92)),.7,lg||legato?1:0,legato?pv.p:null,tg?1:0);run.si++}};
    push();timers4.push(setInterval(push,150))}
   $('tm').textContent=kind==='listen'?'Слушай…':`Отсчёт: ${perBar} доли, потом играй. `+(far?`Нот вне диапазона окарины: ${far}.`:'');
  }else $('tm').textContent='Играй красную ноту. Времени сколько угодно.'+(far?` Нот вне диапазона окарины: ${far}.`:'');
  if(kind!=='listen'&&!an)$('mic').onclick().then(()=>{if(!an){stopTr('Нет доступа к микрофону.')}});
  if(kind==='wait')col(ev[first],AMB);run.cur=first;turn(ev[first].el[0])}
 function match(f,p){let d=1200*Math.log2(f/523.25)-(p-72)*100;d-=1200*Math.round(d/1200);d-=off[kOf(p)]||0;return d}
-function tick(now,dt){if(!run)return;now-=run.lat||0;const f=run.f,wall=e=>run.t0+(e-run.base)/f;
+function tick(now,dt){if(!run)return;now=(run.a0!=null&&ac)?run.t0+(ac.currentTime-run.a0)*1000-(run.lat||0):now-(run.lat||0);const f=run.f,wall=e=>run.t0+(e-run.base)/f;
  if(run.kind==='listen'){const last=ev[ev.length-1];let cur=-1;ev.forEach((e,i)=>{if(i>=run.first&&e.p!==null&&now>=wall(e.ms)&&now<wall(e.end))cur=i});
   if(cur!==run.pc){run.pc=cur;paint(cur);if(cur>=0)turn(ev[cur].el[0])}$('prb').style.width=Math.max(0,Math.min(100,(now-run.t0)/(wall(last.end)-run.t0)*100))+'%';
   if(now>wall(last.end)+300)stopTr('Это можно сыграть. Нажми «Играть».');return}
@@ -463,8 +465,8 @@ function tick(now,dt){if(!run)return;now-=run.lat||0;const f=run.f,wall=e=>run.t
  if(an&&!(run.kind==='tempo'&&now<run.t0-200)){an.getFloatTimeDomainData(buf);const fr=pitch(buf,ac.sampleRate);if(fr){lastOk=now;run.fr=fr}else run.fr=0}
  const heard=run.fr&&now-lastOk<130;
  if(run.kind==='wait'){const e=ev[run.cur];if(!e)return;
-  if(run.lock){if(!heard||Math.abs(match(run.fr,e.p))>75)run.lock=false;else return}
-  if(heard){d=match(run.fr,e.p);hist4.push(d);if(hist4.length>3)hist4.shift();d=[...hist4].sort((x,y)=>x-y)[hist4.length>>1];ok=Math.abs(d)<=75}else{hist4=[];run.held=0;run.wrong=0}
+  if(run.lock){if(!heard||Math.abs(match(run.fr,e.p))>tol(e.p))run.lock=false;else return}
+  if(heard){d=match(run.fr,e.p);hist4.push(d);if(hist4.length>3)hist4.shift();d=[...hist4].sort((x,y)=>x-y)[hist4.length>>1];ok=Math.abs(d)<=tol(e.p)}else{hist4=[];run.held=0;run.wrong=0}
   if(ok){run.wrong=0;run.held+=dt;if(run.held>=.1){col(e,GRN);run.hits++;let n=run.cur+1;while(n<ev.length&&ev[n].p===null)n++;run.held=0;run.lock=true;
     if(n>=ev.length){const h=run.hits;stopTr(`Сыграно целиком: ${h} нот. Попробуй в темпе.`);return}
     if(ev[n].sc<ev[run.cur].sc)ev.forEach(x=>col(x,''));run.cur=n;col(ev[n],AMB);ev[n].el[0]&&turn(ev[n].el[0]);$('prb').style.width=(n-run.first)/(ev.length-run.first)*100+'%'}}
@@ -479,7 +481,7 @@ function tick(now,dt){if(!run)return;now-=run.lat||0;const f=run.f,wall=e=>run.t
   if(now<ws){if(curI<0)curI=i;break}
   if(e.sc<run.lastSc)ev.forEach(x=>col(x,''));run.lastSc=e.sc;
   if(!e.done){e.need=e.need||Math.min(.13,(e.end-e.ms)/f/1000*.35);
-   if(heard&&Math.abs(match(run.fr,e.p))<=75)e.acc=(e.acc||0)+dt;
+   if(heard&&Math.abs(match(run.fr,e.p))<=tol(e.p))e.acc=(e.acc||0)+dt;
    if(e.acc>=e.need){e.done=1;col(e,GRN);run.hits++;run.streak++;run.best=Math.max(run.best,run.streak);$('tm').textContent=run.streak>=4?`Серия: ${run.streak}`:'Хорошо!'}
    else if(now>we){e.done=2;col(e,RED);run.miss++;run.streak=0}
    else if(curI<0)curI=i}
@@ -584,7 +586,7 @@ async function recSmp(k){$('sms').textContent=`${N[k][0]}: приготовьс�
   ms.sort((x,y)=>x-y);const m=ms[ms.length>>1];let dev=(m-(72+N[k][2]))%12;if(dev>6)dev-=12;if(dev<-6)dev+=12;
   if(Math.abs(dev)>1.2){$('sms').textContent=`Прозвучала другая нота (отклонение ${dev.toFixed(1)} полутона). Проверь пальцы.`;return}
   const rec={data:d,rate,m};await dbDo(x=>x.put(rec,k));await addUS(k,rec);
-  const pb=a.createBufferSource(),pg=a.createGain();pg.gain.value=.25;pb.buffer=US.find(x=>x.k===k).b;pb.connect(pg).connect(a.destination);pb.start();$('sms').textContent=`${N[k][0]} записана (слышишь повтор). Нот: ${US.length} из 12.`;
+  hush();$('usm').checked=true;$('usm2').checked=true;ocaNote(523.25*2**(N[k][2]/12),a.currentTime+.05,1.6,.9,0,null,0);$('sms').textContent=`${N[k][0]} записана (слышишь повтор). Нот: ${US.length} из 12.`;
  }catch(e){if(e&&/decode/i.test(e.message||''))try{localStorage.noPcm=1}catch(_){}$('sms').textContent='Не получилось записать: '+(e&&e.message?e.message:'нет доступа к микрофону')+'. Попробуй ещё раз.'}}
 const EQL=['80 Гц','200 Гц','400 Гц','800 Гц','1,6 кГц','3,2 кГц','6,4 кГц','10 кГц'];
 const PRES={'Мягкий':[1,0,-1,-2,-5,-9,-13,-16],'Тёплый':[4,3,2,0,-2,-6,-10,-14],'Нейтральный':[0,0,0,0,0,0,0,0],'Яркий':[-2,-1,0,1,3,2,0,-2],'Глухой':[2,2,1,-2,-6,-12,-16,-18],'Камерный':[2,1,0,-1,-3,-6,-9,-12],'Флейта':[-6,-3,0,2,2,-2,-6,-10],'Ночной':[1,1,-1,-3,-6,-10,-14,-18]};
@@ -605,8 +607,11 @@ $('inst').onchange=()=>{loadInst($('inst').value);try{localStorage.ocInst=$('ins
 try{const p=JSON.parse(localStorage.ocPreset);$('uv').value=p.v;$('ut').value=p.t}catch(e){}
 $('uv').oninput=$('ut').oninput=()=>{try{localStorage.ocPreset=JSON.stringify({v:$('uv').value,t:$('ut').value})}catch(e){}};
 $('ust').onclick=()=>{hush();const a=ctx();let t=a.currentTime+.1,prev=null;[0,2,4,5,7,9,11,12,14,16,14,12,11,9,7,5,4,2,0].forEach(st=>{ocaNote(523.25*2**(st/12),t,.42,.8,1,prev,prev===null?1:0);prev=72+st;t+=.42})};
+try{const u=localStorage.ocUsm;if(u!==undefined&&u!==null){$('usm').checked=u==='1';$('usm2').checked=u==='1'}}catch(e){}
+const syncUsm=src=>{const o=src==='usm'?'usm2':'usm';$(o).checked=$(src).checked;try{localStorage.ocUsm=$(src).checked?'1':'0'}catch(e){}};
+$('usm').onchange=()=>syncUsm('usm');$('usm2').onchange=()=>syncUsm('usm2');
 $('smd').onclick=async()=>{await dbDo(o=>o.clear());US=[];drawSmp();$('sms').textContent='Мои семплы удалены.'};
-(async()=>{try{const d=await db(),t=d.transaction('s'),o=t.objectStore('s'),ks=o.getAllKeys(),vs=o.getAll();t.oncomplete=()=>{ks.result.forEach((k,i)=>addUS(k,vs.result[i]));drawSmp()}}catch(e){drawSmp()}})();
+USp=new Promise(res=>{(async()=>{try{const d=await db(),t=d.transaction('s'),o=t.objectStore('s'),ks=o.getAllKeys(),vs=o.getAll();t.oncomplete=async()=>{for(let i=0;i<ks.result.length;i++)await addUS(ks.result[i],vs.result[i]);drawSmp();res()}}catch(e){drawSmp();res()}})()}).then(()=>{usDone=true});
 drawSmp();
 document.addEventListener('pointerdown',()=>{try{ctx();const a=ac,b=a.createBuffer(1,a.sampleRate*.1|0,a.sampleRate),sr=a.createBufferSource();sr.buffer=b;sr.connect(out());sr.start()}catch(e){}},{once:true});
 fill(0);
