@@ -65,14 +65,19 @@ function draw(){
  $('oc').innerHTML=o;reveal(false);
 }
 const ctx=()=>{ac=ac||new AudioContext({latencyHint:'playback'});ac.resume();return ac};
-$('play').onclick=()=>{hush();const a=ctx();ocaNote(523.25*2**(N[cur][2]/12),a.currentTime+.03,1.2,1,0,null,1);mute=performance.now()+1500};
+$('play').onclick=()=>{hush();const a=ctx();ocaNote(523.25*2**(N[cur][2]/12),a.currentTime+.08,1.2,1,0,null,1);mute=performance.now()+1500};
 function genIR(a,rate,sec,amp,k=4.2){const n=rate*sec|0,ir=a.createBuffer(2,n,rate),pre=Math.floor(rate*.02);
  for(let c=0;c<2;c++){const d=ir.getChannelData(c);let lp=0;for(let i=pre;i<n;i++){lp+=.22*((Math.random()*2-1)-lp);d[i]=lp*Math.exp(-k*i/n)*(1-i/n)*amp}}return ir}
 let bus,hall,mst,hallG;const hallLevel=()=>{const e=document.getElementById('hl');return e?+e.value/100*.5:.12};
-function hush(){if(!bus)return;const b=bus;bus=null;b.gain.setTargetAtTime(0,ac.currentTime,.012);setTimeout(()=>b.disconnect(),100)}
-function out(){const a=ctx();if(!bus){bus=a.createGain();if(!mst){mst=a.createDynamicsCompressor();mst.threshold.value=-10;mst.knee.value=24;mst.ratio.value=4;mst.attack.value=.012;mst.release.value=.3;const mg=a.createGain();mg.gain.value=.85;mst.connect(mg).connect(a.destination)}bus.connect(mst);
- if(!hall){hall=a.createConvolver();hall.buffer=genIR(a,a.sampleRate,1.0,.9,7);hallG=a.createGain();hallG.gain.value=hallLevel();hall.connect(hallG).connect(mst)}
- bus.connect(hall)}return bus}
+let VOICES=[],KA=null;
+// остановка: все уже запланированные ноты плавно гасятся и останавливаются (раньше старая песня доигрывала по инерции)
+function hush(){if(!bus)return;const t=ac.currentTime;bus.gain.cancelScheduledValues(t);bus.gain.setValueAtTime(bus.gain.value,t);bus.gain.setTargetAtTime(0,t,.006);
+ VOICES.forEach(v=>{try{v.g.gain.cancelScheduledValues(t);v.g.gain.setTargetAtTime(0,t,.006);v.s.forEach(x=>{try{x.stop(t+.06)}catch(e){}})}catch(e){}});VOICES=[];
+ bus.gain.setValueAtTime(1,t+.07)}
+function out(){const a=ctx();if(!bus){bus=a.createGain();mst=a.createDynamicsCompressor();mst.threshold.value=-10;mst.knee.value=24;mst.ratio.value=4;mst.attack.value=.012;mst.release.value=.3;const mg=a.createGain();mg.gain.value=.85;mst.connect(mg).connect(a.destination);bus.connect(mst);
+ hall=a.createConvolver();hall.buffer=genIR(a,a.sampleRate,1.0,.9,7);hallG=a.createGain();hallG.gain.value=hallLevel();hall.connect(hallG).connect(mst);bus.connect(hall);
+ // неслышимый шум (ниже 16 бит) держит тракт «живым»: щелчки при пробуждении звука и фильтров исчезают
+ const nb=a.createBuffer(1,a.sampleRate*2,a.sampleRate),nd=nb.getChannelData(0);for(let i=0;i<nd.length;i++)nd[i]=(Math.random()*2-1)*2e-5;KA=a.createBufferSource();KA.buffer=nb;KA.loop=true;KA.connect(mst);KA.start()}return bus}
 // мягкий «глиняный» тон: немного обертонов, лёгкое вибрато и дыхание
 function synthNote(freq,at,len,vol=1){const dest=out(),g=ac.createGain(),o=ac.createOscillator(),v=ac.createOscillator(),vg=ac.createGain(),end=at+len;
  o.setPeriodicWave(ac.createPeriodicWave(new Float32Array(4),new Float32Array([0,1,.05,.025])));o.frequency.value=freq;
@@ -81,7 +86,7 @@ function synthNote(freq,at,len,vol=1){const dest=out(),g=ac.createGain(),o=ac.cr
  g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(.22*vol,at+att);g.gain.setValueAtTime(.2*vol,end-rel);g.gain.linearRampToValueAtTime(0,end);
  const nb=ac.createBuffer(1,Math.ceil(ac.sampleRate*len),ac.sampleRate),data=nb.getChannelData(0);for(let j=0;j<data.length;j++)data[j]=Math.random()*2-1;
  const n=ac.createBufferSource(),bp=ac.createBiquadFilter(),ng=ac.createGain();n.buffer=nb;bp.type='bandpass';bp.frequency.value=freq*2;bp.Q.value=2;ng.gain.value=.08;
- n.connect(bp).connect(ng).connect(g);const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=freq*4;o.connect(lp).connect(g);g.connect(dest);o.start(at);v.start(at);n.start(at);o.stop(end);v.stop(end)}
+ n.connect(bp).connect(ng).connect(g);const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=freq*4;o.connect(lp).connect(g);g.connect(dest);VOICES.push({g,s:[o,v,n]});o.start(at);v.start(at);n.start(at);o.stop(end);v.stop(end)}
 let SB=null;const SBC={};let SBname='ocarina';
 async function _loadInst(name){SBname=name;if(SBC[name]){SB=SBC[name];return}
  const bases=['https://gleitz.github.io/midi-js-soundfonts/MusyngKite/','https://paulrosen.github.io/midi-js-soundfonts/MusyngKite/','https://paulrosen.github.io/midi-js-soundfonts/FluidR3_GM/'];
@@ -96,29 +101,39 @@ const EQF=[80,200,400,800,1600,3200,6400,10000],EQDEF=[1,0,-1,-2,-5,-9,-13,-16],
 const CH={std:{p:'eq',d:EQDEF,vol:'sv',g:null,eq:[],out:null,bus:null},usr:{p:'ueq',d:EQDEFU,vol:null,g:null,eq:[],out:null,bus:null}};
 function chApply(c){if(!c.g)return;const el=i=>document.getElementById(c.p+i);c.eq.forEach((b,i)=>{b.gain.value=el(i)?+el(i).value:c.d[i]});const v=c.vol&&document.getElementById(c.vol);c.g.gain.value=v?+v.value/100:1}
 function chIn(c){const a=ctx();if(!c.g){c.g=a.createGain();let prev=c.g;c.eq=EQF.map((f,i)=>{const b=a.createBiquadFilter();b.type=i===0?'lowshelf':i===EQF.length-1?'highshelf':'peaking';b.frequency.value=f;b.Q.value=1;prev.connect(b);prev=b;return b});c.out=prev;chApply(c)}
+ if(KA&&!c.ka){KA.connect(c.g);c.ka=1}
  const bs=out();if(c.bus!==bs){try{c.out.disconnect()}catch(e){}c.out.connect(bs);c.bus=bs}return c.g}
 const stdIn=()=>chIn(CH.std),userIn=()=>chIn(CH.usr),eqApply=()=>{chApply(CH.std);chApply(CH.usr)};
 let US=[];
 const userMul=()=>{const e=document.getElementById('uv');return e?e.value/50:1},userCut=()=>{const e=document.getElementById('ut');return e?+e.value:7000};
 let NB;const noiseBuf=()=>{if(!NB){NB=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);const d=NB.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}return NB};
-function ocaNote(freq,at,len,vol=1,lg=0,from=null,tg=0){const mine=!document.getElementById('usm')||document.getElementById('usm').checked;
+function ocaNote(freq,at,len,vol=1,lg=0,from=null,tg=0){
+ // связный вход: нота стартует чуть раньше границы, а предыдущая гаснет в том же окне (кроссфейд с равной мощностью)
+ const inc=lg&&from!=null&&!tg&&at>.05;if(inc){at-=.02;len+=.02}
+ const mine=!document.getElementById('usm')||document.getElementById('usm').checked;
  if(!SB&&!(US.length&&mine))return synthNote(freq,at,len,vol);
  const m=69+12*Math.log2(freq/440);let ub=null,ud=1e9,gb=null,gd=1e9;
  if(mine)for(const x of US){const d=Math.abs(x.m-(m+(x.oct||0)));if(d<ud){ud=d;ub=x}}
  for(const x of SB||[]){const d=Math.abs(x.m-m);if(d<gd){gd=d;gb=x}}
  const best=ub&&(ud<=3||!gb||US.length>=8)?ub:gb,glEl=document.getElementById('gl'),gl=glEl?+glEl.value/100:0,taEl=document.getElementById('ta'),ta=taEl?+taEl.value/100:.3,gcEl=document.getElementById('gc'),gcut=gcEl?+gcEl.value:4200;
- const src=ac.createBufferSource(),g=ac.createGain(),end=at+len+(lg?.05+.08*gl:0),att=tg?.008:lg?.03+.03*(1-gl):.014,rel=lg?.1+.08*gl:.2,v=vol*(best.g||1)*(best.u?userMul():1)*(.94+Math.random()*.12),dur=best.b.duration;
- src.buffer=best.b;src.playbackRate.value=2**((m+(best.u?best.oct||0:0)-best.m)/12);
+ const src=ac.createBufferSource(),g=ac.createGain(),end=at+len+(lg?.02+.06*gl:0),att=tg?.008:inc?.04+.03*gl:lg?.035+.02*(1-gl):.014,rel=lg?.04+.07*gl:.2,v=vol*(best.g||1)*(best.u?userMul():1)*(.94+Math.random()*.12),dur=best.b.duration;
+ const ss=[src];src.buffer=best.b;src.playbackRate.value=2**((m+(best.u?best.oct||0:0)-best.m)/12);
  if(len*src.playbackRate.value>dur*.9){src.loop=true;src.loopStart=best.ls!=null?best.ls:Math.max(0,dur-1.1);src.loopEnd=best.le!=null?best.le:dur-.15}
  // переход: новая нота «съезжает» с высоты прежней, это и слышно как связный пассаж
  if(lg&&from!=null&&!tg){const c=Math.max(-500,Math.min(500,(from-m)*100))*gl;src.detune.setValueAtTime(c,at);src.detune.linearRampToValueAtTime(0,at+.06+.07*gl)}
  else{src.detune.setValueAtTime(tg?-6-14*ta:lg?-10:-25,at);src.detune.linearRampToValueAtTime(0,at+(tg?.035:.06))}
- if(len>=.7){const l=ac.createOscillator(),lgn=ac.createGain();l.frequency.value=5.1+Math.random()*.5;lgn.gain.setValueAtTime(0,at);lgn.gain.linearRampToValueAtTime(8,at+Math.min(.9,len));l.connect(lgn).connect(src.detune);l.start(at);l.stop(end+.05)}
- const tt=.04+.03*ta;g.gain.setValueAtTime(0,at);if(tg){g.gain.linearRampToValueAtTime(v*(1-.85*ta),at+.005);g.gain.linearRampToValueAtTime(v,at+.005+tt)}else g.gain.linearRampToValueAtTime(v,at+att);g.gain.setValueAtTime(v,Math.max(at+(tg?.005+tt:att)+.01,end-rel));g.gain.linearRampToValueAtTime(0,end);
+ if(len>=.7){const l=ac.createOscillator(),lgn=ac.createGain();l.frequency.value=5.1+Math.random()*.5;lgn.gain.setValueAtTime(0,at);lgn.gain.linearRampToValueAtTime(8,at+Math.min(.9,len));l.connect(lgn).connect(src.detune);l.start(at);l.stop(end+.05);ss.push(l)}
+ const tt=.04+.03*ta,cv=up=>{const n=24,c=new Float32Array(n);for(let i=0;i<n;i++){const x=i/(n-1);c[i]=v*(up?Math.sin(x*Math.PI/2):Math.cos(x*Math.PI/2))}return c};
+ let t1;g.gain.setValueAtTime(0,at);
+ if(tg){g.gain.linearRampToValueAtTime(v*(1-.85*ta),at+.008);g.gain.linearRampToValueAtTime(v,at+.008+tt);t1=at+.008+tt}
+ else if(inc){g.gain.setValueCurveAtTime(cv(1),at,att);t1=at+att}
+ else{g.gain.linearRampToValueAtTime(v,at+att);t1=at+att}
+ const rs=Math.max(t1+.005,end-rel);
+ if(lg&&end-rs>=.01)g.gain.setValueCurveAtTime(cv(0),rs,end-rs);else{g.gain.setValueAtTime(v,rs);g.gain.linearRampToValueAtTime(0,end)}
   const off=lg&&from!=null&&!tg?(best.u?.03:.1):0;// фильтры: у стандартного звука срезаем резкие высокие, у «языка» тон раскрывается вместе с нотой
  const lp=ac.createBiquadFilter(),base=best.u?userCut():gcut;lp.type='lowpass';lp.Q.value=.5;
- if(tg){lp.frequency.setValueAtTime(Math.min(base,freq*2.4),at);lp.frequency.exponentialRampToValueAtTime(base,at+.005+tt+.02)}else lp.frequency.value=base;
- src.connect(lp);lp.connect(g);g.connect(best.u?userIn():stdIn());src.start(at,off);src.stop(end+.02)}
+ if(tg){lp.frequency.setValueAtTime(Math.min(base,freq*2.4),at);lp.frequency.exponentialRampToValueAtTime(base,at+.008+tt+.02)}else lp.frequency.value=base;
+ src.connect(lp);lp.connect(g);g.connect(best.u?userIn():stdIn());src.start(at,off);src.stop(end+.02);VOICES.push({g,s:ss});src.onended=()=>{VOICES=VOICES.filter(x=>x.s[0]!==src)}}
 function pitch(b,rate,lo=350){
  let e=0;for(const v of b)e+=v*v;if(Math.sqrt(e/b.length)<.004)return 0;
  const min=Math.floor(rate/3000),max=Math.ceil(rate/lo),c=[];
@@ -187,7 +202,7 @@ function sym(k){const t=k[0],i=+k[1];let o='';
 const label=k=>NAMES[+k[1]]+(k[0]==='n'?' нота':' пауза');
 const ROM=['I','II','III','IV','V','VI','VII','VIII','IX','X','XI'],SEC=['4 секунды','2 секунды','1 секунду','полсекунды','четверть секунды'];
 // щелчок на каждую долю знака; у паузы ещё один в конце, чтобы было слышно, где она кончилась
-function hear(k){hush();const a=ctx(),t=a.currentTime+.05,d=4/2**+k[1];
+function hear(k){hush();const a=ctx(),t=a.currentTime+.08,d=4/2**+k[1];
  const click=at=>{const o=a.createOscillator(),g=a.createGain();o.frequency.value=1200;g.gain.setValueAtTime(.08,at);g.gain.exponentialRampToValueAtTime(.001,at+.05);o.connect(g).connect(out());o.start(at);o.stop(at+.05)};
  for(let c=0;c<d;c++)click(t+c);
  if(k[0]==='n')ocaNote(523.25,t,d,1,0,null,1);else click(t+d)}
@@ -318,7 +333,7 @@ function start(i){quiet();ex=i;const t=EX[i][1];
  box.innerHTML=`<button id="pb">← Упражнения</button><h1>${i+1}. ${EX[i][0]}</h1><div id="sheet" style="background:var(--card);border-radius:12px"></div><progress id="pp" max="1" value="0" style="width:100%"></progress><p id="pm" aria-live="polite">${an?'Играй ноту под красной чертой.':'Включи микрофон.'}</p><button id="pmic">Микрофон</button><button id="pl">Послушать</button><button id="pa">Сначала</button>`;
  q('#pb').onclick=menu;q('#pa').onclick=()=>start(ex);
  q('#pmic').onclick=()=>$('mic').onclick().then(()=>q('#pm').textContent=an?'Играй ноту под красной чертой.':'Нет доступа к микрофону.');
- q('#pl').onclick=()=>{quiet();const a=ctx();let t=.1;const keep=pos;
+ q('#pl').onclick=()=>{quiet();const a=ctx();let t=.12;const keep=pos;
   seq.forEach((n,j)=>{const len=n.d*.6;ocaNote(523.25*2**(N[n.k][2]/12),a.currentTime+t,len,.8,1,j&&seq[j-1].k!==n.k?72+N[seq[j-1].k][2]:null,(j===0||seq[j-1].k===n.k)?1:0);demo.push(setTimeout(()=>{pos=j;sheet()},t*1000));t+=len});
   lock=true;seen=performance.now()+t*1000;demo.push(setTimeout(()=>{pos=keep;demo=[];sheet()},t*1000+200))};
  sheet()}
@@ -586,7 +601,7 @@ async function recSmp(k){$('sms').textContent=`${N[k][0]}: приготовьс�
   ms.sort((x,y)=>x-y);const m=ms[ms.length>>1];let dev=(m-(72+N[k][2]))%12;if(dev>6)dev-=12;if(dev<-6)dev+=12;
   if(Math.abs(dev)>1.2){$('sms').textContent=`Прозвучала другая нота (отклонение ${dev.toFixed(1)} полутона). Проверь пальцы.`;return}
   const rec={data:d,rate,m};await dbDo(x=>x.put(rec,k));await addUS(k,rec);
-  hush();$('usm').checked=true;$('usm2').checked=true;ocaNote(523.25*2**(N[k][2]/12),a.currentTime+.05,1.6,.9,0,null,0);$('sms').textContent=`${N[k][0]} записана (слышишь повтор). Нот: ${US.length} из 12.`;
+  hush();$('usm').checked=true;$('usm2').checked=true;ocaNote(523.25*2**(N[k][2]/12),a.currentTime+.08,1.6,.9,0,null,0);$('sms').textContent=`${N[k][0]} записана (слышишь повтор). Нот: ${US.length} из 12.`;
  }catch(e){if(e&&/decode/i.test(e.message||''))try{localStorage.noPcm=1}catch(_){}$('sms').textContent='Не получилось записать: '+(e&&e.message?e.message:'нет доступа к микрофону')+'. Попробуй ещё раз.'}}
 const EQL=['80 Гц','200 Гц','400 Гц','800 Гц','1,6 кГц','3,2 кГц','6,4 кГц','10 кГц'];
 const PRES={'Мягкий':[1,0,-1,-2,-5,-9,-13,-16],'Тёплый':[4,3,2,0,-2,-6,-10,-14],'Нейтральный':[0,0,0,0,0,0,0,0],'Яркий':[-2,-1,0,1,3,2,0,-2],'Глухой':[2,2,1,-2,-6,-12,-16,-18],'Камерный':[2,1,0,-1,-3,-6,-9,-12],'Флейта':[-6,-3,0,2,2,-2,-6,-10],'Ночной':[1,1,-1,-3,-6,-10,-14,-18]};
