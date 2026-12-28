@@ -72,7 +72,7 @@ let bus,hall,mst,hallG;const hallLevel=()=>{const e=document.getElementById('hl'
 let VOICES=[],KA=null;
 // остановка: все уже запланированные ноты плавно гасятся и останавливаются (раньше старая песня доигрывала по инерции)
 function hush(){if(!bus)return;const t=ac.currentTime;bus.gain.cancelScheduledValues(t);bus.gain.setValueAtTime(bus.gain.value,t);bus.gain.setTargetAtTime(0,t,.006);
- VOICES.forEach(v=>{try{v.g.gain.cancelScheduledValues(t);v.g.gain.setTargetAtTime(0,t,.006);v.s.forEach(x=>{try{x.stop(t+.06)}catch(e){}})}catch(e){}});VOICES=[];
+ VOICES.forEach(v=>{try{v.g.gain.cancelScheduledValues(t);v.g.gain.setTargetAtTime(0,t,.006);v.s.forEach(x=>{try{x.stop(t+.06)}catch(e){}})}catch(e){}});VOICES=[];OPEN=null;
  bus.gain.setValueAtTime(1,t+.07)}
 function out(){const a=ctx();if(!bus){bus=a.createGain();mst=a.createDynamicsCompressor();mst.threshold.value=-10;mst.knee.value=24;mst.ratio.value=4;mst.attack.value=.012;mst.release.value=.3;const mg=a.createGain();mg.gain.value=.85;mst.connect(mg).connect(a.destination);bus.connect(mst);
  hall=a.createConvolver();hall.buffer=genIR(a,a.sampleRate,1.0,.9,7);hallG=a.createGain();hallG.gain.value=hallLevel();hall.connect(hallG).connect(mst);bus.connect(hall);
@@ -107,33 +107,41 @@ const stdIn=()=>chIn(CH.std),userIn=()=>chIn(CH.usr),eqApply=()=>{chApply(CH.std
 let US=[];
 const userMul=()=>{const e=document.getElementById('uv');return e?e.value/50:1},userCut=()=>{const e=document.getElementById('ut');return e?+e.value:7000};
 let NB;const noiseBuf=()=>{if(!NB){NB=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);const d=NB.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}return NB};
-function ocaNote(freq,at,len,vol=1,lg=0,from=null,tg=0){
- // связный вход: нота стартует чуть раньше границы, а предыдущая гаснет в том же окне (кроссфейд с равной мощностью)
- const inc=lg&&from!=null&&!tg&&at>.05;if(inc){at-=.02;len+=.02}
- const mine=!document.getElementById('usm')||document.getElementById('usm').checked;
+let OPEN=null;
+// закрыть «открытый» связный голос к моменту t
+function closeOpen(t){const o=OPEN;if(!o)return;OPEN=null;try{o.g.gain.setValueAtTime(o.v,Math.max(ac.currentTime,t-.04));o.g.gain.linearRampToValueAtTime(0,t);o.src.stop(t+.02)}catch(e){}}
+function ocaNote(freq,at,len,vol=1,lg=0,from=null,tg=0){const mine=!document.getElementById('usm')||document.getElementById('usm').checked;
  if(!SB&&!(US.length&&mine))return synthNote(freq,at,len,vol);
  const m=69+12*Math.log2(freq/440);let ub=null,ud=1e9,gb=null,gd=1e9;
  if(mine)for(const x of US){const d=Math.abs(x.m-(m+(x.oct||0)));if(d<ud){ud=d;ub=x}}
  for(const x of SB||[]){const d=Math.abs(x.m-m);if(d<gd){gd=d;gb=x}}
  const best=ub&&(ud<=3||!gb||US.length>=8)?ub:gb,glEl=document.getElementById('gl'),gl=glEl?+glEl.value/100:0,taEl=document.getElementById('ta'),ta=taEl?+taEl.value/100:.3,gcEl=document.getElementById('gc'),gcut=gcEl?+gcEl.value:4200;
- const src=ac.createBufferSource(),g=ac.createGain(),end=at+len+(lg?.02+.06*gl:0),att=tg?.008:inc?.04+.03*gl:lg?.035+.02*(1-gl):.014,rel=lg?.04+.07*gl:.2,v=vol*(best.g||1)*(best.u?userMul():1)*(.94+Math.random()*.12),dur=best.b.duration;
- const ss=[src];src.buffer=best.b;src.playbackRate.value=2**((m+(best.u?best.oct||0:0)-best.m)/12);
- if(len*src.playbackRate.value>dur*.9){src.loop=true;src.loopStart=best.ls!=null?best.ls:Math.max(0,dur-1.1);src.loopEnd=best.le!=null?best.le:dur-.15}
- // переход: новая нота «съезжает» с высоты прежней, это и слышно как связный пассаж
- if(lg&&from!=null&&!tg){const c=Math.max(-500,Math.min(500,(from-m)*100))*gl;src.detune.setValueAtTime(c,at);src.detune.linearRampToValueAtTime(0,at+.06+.07*gl)}
- else{src.detune.setValueAtTime(tg?-6-14*ta:lg?-10:-25,at);src.detune.linearRampToValueAtTime(0,at+(tg?.035:.06))}
- if(len>=.7){const l=ac.createOscillator(),lgn=ac.createGain();l.frequency.value=5.1+Math.random()*.5;lgn.gain.setValueAtTime(0,at);lgn.gain.linearRampToValueAtTime(8,at+Math.min(.9,len));l.connect(lgn).connect(src.detune);l.start(at);l.stop(end+.05);ss.push(l)}
+ const tm=m+(best.u?best.oct||0:0),v=vol*(best.g||1)*(best.u?userMul():1)*(.94+Math.random()*.12);
+ // связная смена ноты: тот же звук продолжается и плавно меняет высоту (как в настоящей игре на окарине): без новой атаки и без наложения двух голосов
+ if(OPEN&&from!=null&&!tg&&Math.abs(at-OPEN.t)<.08&&OPEN.u===!!best.u&&Math.abs(tm-OPEN.best.m)<=4.5){
+  const o=OPEN,tau=.012+.05*gl;o.src.playbackRate.setTargetAtTime(2**((tm-o.best.m)/12),at,tau);o.g.gain.setTargetAtTime(v,at,.025);o.v=v;o.t=at+len;
+  if(lg)o.src.stop(o.t+1);else{OPEN=null;const e2=at+len,rel=Math.min(.08+.07*gl,len*.6);o.g.gain.setValueAtTime(v,Math.max(at+.04,e2-rel));o.g.gain.linearRampToValueAtTime(0,e2);o.src.stop(e2+.02)}
+  return}
+ if(OPEN)closeOpen(at+.02);
+ const inc=from!=null&&!tg&&at>.05;if(inc){at-=.02;len+=.02}
+ const src=ac.createBufferSource(),g=ac.createGain(),end=at+len,att=tg?.008:inc?.04+.03*gl:lg?.035+.02*(1-gl):.014,rel=lg?.04:inc?.1:.2,dur=best.b.duration;
+ const ss=[src];src.buffer=best.b;src.playbackRate.value=2**((tm-best.m)/12);
+ if(len*src.playbackRate.value>dur*.9||lg){src.loop=true;src.loopStart=best.ls!=null?best.ls:Math.max(0,dur-1.1);src.loopEnd=best.le!=null?best.le:dur-.15}
+ src.detune.setValueAtTime(tg?-6-14*ta:inc?0:-25,at);src.detune.linearRampToValueAtTime(0,at+(tg?.035:.06));
+ if(len>=.7&&!lg){const l=ac.createOscillator(),lgn=ac.createGain();l.frequency.value=5.1+Math.random()*.5;lgn.gain.setValueAtTime(0,at);lgn.gain.linearRampToValueAtTime(8,at+Math.min(.9,len));l.connect(lgn).connect(src.detune);l.start(at);l.stop(end+.05);ss.push(l)}
  const tt=.04+.03*ta,cv=up=>{const n=24,c=new Float32Array(n);for(let i=0;i<n;i++){const x=i/(n-1);c[i]=v*(up?Math.sin(x*Math.PI/2):Math.cos(x*Math.PI/2))}return c};
  let t1;g.gain.setValueAtTime(0,at);
  if(tg){g.gain.linearRampToValueAtTime(v*(1-.85*ta),at+.008);g.gain.linearRampToValueAtTime(v,at+.008+tt);t1=at+.008+tt}
  else if(inc){g.gain.setValueCurveAtTime(cv(1),at,att);t1=at+att}
  else{g.gain.linearRampToValueAtTime(v,at+att);t1=at+att}
- const rs=Math.max(t1+.005,end-rel);
- if(lg&&end-rs>=.01)g.gain.setValueCurveAtTime(cv(0),rs,end-rs);else{g.gain.setValueAtTime(v,rs);g.gain.linearRampToValueAtTime(0,end)}
-  const off=lg&&from!=null&&!tg?(best.u?.03:.1):0;// фильтры: у стандартного звука срезаем резкие высокие, у «языка» тон раскрывается вместе с нотой
+ if(!lg){const rs=Math.max(t1+.01,end-rel);g.gain.setValueAtTime(v,rs);g.gain.linearRampToValueAtTime(0,end)}
+ const off=inc?(best.u?.03:.1):0;
+ // фильтры: у стандартного звука срезаем резкие высокие, у «языка» тон раскрывается вместе с нотой
  const lp=ac.createBiquadFilter(),base=best.u?userCut():gcut;lp.type='lowpass';lp.Q.value=.5;
  if(tg){lp.frequency.setValueAtTime(Math.min(base,freq*2.4),at);lp.frequency.exponentialRampToValueAtTime(base,at+.008+tt+.02)}else lp.frequency.value=base;
- src.connect(lp);lp.connect(g);g.connect(best.u?userIn():stdIn());src.start(at,off);src.stop(end+.02);VOICES.push({g,s:ss});src.onended=()=>{VOICES=VOICES.filter(x=>x.s[0]!==src)}}
+ src.connect(lp);lp.connect(g);g.connect(best.u?userIn():stdIn());src.start(at,off);src.stop(lg?end+1:end+.02);VOICES.push({g,s:ss});src.onended=()=>{VOICES=VOICES.filter(x=>x.s[0]!==src)};
+ if(lg)OPEN={src,g,v,best,t:at+len,u:!!best.u}}
+
 function pitch(b,rate,lo=350){
  let e=0;for(const v of b)e+=v*v;if(Math.sqrt(e/b.length)<.004)return 0;
  const min=Math.floor(rate/3000),max=Math.ceil(rate/lo),c=[];
